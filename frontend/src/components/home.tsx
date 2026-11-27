@@ -1561,14 +1561,11 @@ export default function Home({ currentUser }: Props) {
     });
     const body = await response.json();
     if (!response.ok) throw new Error(body?.error || 'Falha ao consultar a Samsung.');
-    const totals = new Map<string, number>();
-    for (const row of body as { date: string; store: string; revenue: number }[]) {
-      if (row.date < from || row.date > to) continue;
-      if (storeFilter && normalizarLojaLiquida(row.store) !== normalizarLojaLiquida(storeFilter)) continue;
-      if (liquidOnly && !lojaEhLiquida(row.store, storeClassification)) continue;
-      totals.set(row.date, (totals.get(row.date) ?? 0) + row.revenue);
-    }
-    return totals;
+    const rows = body as { date: string; store: string; revenue: number }[];
+    return rows.filter(row => row.date >= from && row.date <= to &&
+      (!storeFilter || normalizarLojaLiquida(row.store) === normalizarLojaLiquida(storeFilter)) &&
+      (!liquidOnly || lojaEhLiquida(row.store, storeClassification))
+    ).map(row => ({ ...row, store: normalizarLojaLiquida(row.store) || row.store }));
   }, [storeFilter, liquidOnly, storeClassification]);
 
   const dayKey = JSON.stringify([currentUser?.id, today, dailyRevision]);
@@ -1791,7 +1788,7 @@ export default function Home({ currentUser }: Props) {
                 <BarChart3 size={15}/> Comparativos
               </summary>
               <div className="absolute left-0 z-30 mt-1 min-w-max rounded-xl border bg-white p-2 shadow-lg">
-            <NovemberComparison year={currentYearSelected} load={loadNovember}
+            <NovemberComparison year={currentYearSelected} loadStores={loadNovember}
               metric={`Faturamento Samsung · ${storeFilter || scopeLabel}${liquidOnly ? ' · Lojas líquidas' : ''}`}/>
               </div>
             </details>
