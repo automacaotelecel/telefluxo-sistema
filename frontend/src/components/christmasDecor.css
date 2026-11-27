@@ -1,0 +1,37 @@
+.tf-festive-brand { position: relative; }
+.tf-santa-hat {
+  position: absolute; z-index: 1; pointer-events: none;
+  width: 1.52em; height: 1.13em; left: -.36em; bottom: 83%;
+  transform: rotate(-16deg); transform-origin: 45% 92%;
+  filter: drop-shadow(0 1px 1px rgb(50 15 12 / 30%));
+}
+.tf-santa-hat::before {
+  content: ''; position: absolute; inset: 0 0 12% 5%;
+  background: linear-gradient(120deg, #ff6668 8%, #d91e37 48%, #a31029 88%);
+  clip-path: polygon(0 100%, 12% 52%, 28% 18%, 43% 2%, 57% 2%, 73% 16%, 96% 55%, 88% 68%, 63% 47%, 69% 95%);
+}
+.tf-santa-hat i, .tf-santa-hat::after {
+  position: absolute; background: linear-gradient(#fff 40%, #dae1e8);
+}
+.tf-santa-hat i { bottom: 0; left: 0; width: 77%; height: 27%; border-radius: 35% / 60%; }
+.tf-santa-hat::after { content: ''; width: 24%; height: 31%; right: -2%; top: 41%; border-radius: 50%; }
+.tf-hat-on-icon .tf-santa-hat { font-size: 24px; bottom: 83%; left: -.25em; }
+
+.tf-login-brand .tf-santa-hat {
+  width: 68px; height: 52px; left: -10px; bottom: 81%;
+  transform: rotate(-14deg); filter: drop-shadow(0 2px 2px rgb(90 20 12 / 34%));
+}
+
+.tf-login-snow { position: absolute; inset: 0; overflow: hidden; color: #f1f8ff; background: radial-gradient(ellipse at 50% 22%, #1b304a 0%, transparent 65%); pointer-events: none; }
+.tf-login-snow > span { position: absolute; }
+@media (prefers-reduced-motion: no-preference) {
+  .tf-login-snow > span {
+    top: -30px !important;
+    animation: tf-snow-drift linear infinite;
+  }
+  @keyframes tf-snow-drift {
+    0% { transform: translate3d(-8px, 0, 0) rotate(0deg); }
+    50% { transform: translate3d(23px, 52vh, 0) rotate(42deg); }
+    100% { transform: translate3d(-3px, calc(100vh + 48px), 0) rotate(85deg); }
+  }
+}

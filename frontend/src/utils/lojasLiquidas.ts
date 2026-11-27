@@ -33,10 +33,14 @@ export const CLASSIFICACAO_LOJAS_PADRAO: Record<string, StatusLojaLiquida> = {
   'BOULEVARD SHOPPING': 'OK',
   'CONJUNTO NACIONAL QUIOSQUE': 'OK',
   'CD TAGUATINGA': 'PENDENTE',
-  'TAGUATINGA SHOPPING QQ': 'PENDENTE',
+  'PARTAGE': 'PENDENTE',
 };
 
 const ALIASES: Record<string, string> = {
+  'TAGUATINGA SHOPPING QQ': 'PARTAGE',
+  'QQ TAGUATINGA SHOPPING': 'PARTAGE',
+  'TAGUATINGA QQ': 'PARTAGE',
+  'PARTAGE LAGO SUL': 'PARTAGE',
   'UBERLANDIA': 'UBERLÂNDIA SHOPPING',
   'UBERLANDIA SHOPPING': 'UBERLÂNDIA SHOPPING',
   'UBERABA': 'UBERABA SHOPPING',
@@ -54,7 +58,7 @@ const CNPJ_LOJAS: Record<string, string> = {
   '12309173000256':'IGUATEMI SHOPPING','12309173000841':'JK SHOPPING',
   '12309173000337':'PARK SHOPPING','12309173000922':'PATIO BRASIL',
   '12309173000760':'TAGUATINGA SHOPPING','12309173001147':'TERRAÇO SHOPPING',
-  '12309173001651':'TAGUATINGA SHOPPING QQ','12309173001732':'UBERLÂNDIA SHOPPING',
+  '12309173001651':'PARTAGE','12309173001732':'UBERLÂNDIA SHOPPING',
   '12309173001813':'UBERABA SHOPPING','12309173001570':'FLAMBOYANT SHOPPING',
   '12309173002119':'BURITI SHOPPING','12309173002461':'PASSEIO DAS AGUAS',
   '12309173002038':'PORTAL SHOPPING','12309173002208':'SHOPPING SUL',
@@ -93,6 +97,11 @@ export function lerClassificacaoPersonalizada(): Record<string, StatusLojaLiquid
       if (status === 'OK' || status === 'NAO_OK' || status === 'PENDENTE') {
         result[normalizarLojaLiquida(nome)] = status;
       }
+    }
+    // Se os dois nomes foram salvos, prevalece o cadastro atual.
+    const partage = parsed.PARTAGE;
+    if (partage === 'OK' || partage === 'NAO_OK' || partage === 'PENDENTE') {
+      result.PARTAGE = partage;
     }
     return result;
   } catch {

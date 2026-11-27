@@ -5,6 +5,7 @@ import UserList from "./components/UserList";
 import NewUserModal from "./components/NewUserModal";
 import NewTaskModal from "./components/NewTaskModal";
 import Login from "./components/Login";
+import { SantaHat } from "./components/ChristmasDecor";
 import Agenda from "./components/Agenda";
 import ManagerDashboard from "./components/ManagerDashboard";
 import SalesDashboard from "./components/SalesDashboard";
@@ -632,16 +633,20 @@ function App() {
       >
         <div className={`border-b border-slate-800 flex items-center justify-between ${isSidebarCollapsed ? 'p-4' : 'p-6'}`}>
           <div className={`flex items-center gap-3 ${isSidebarCollapsed ? 'justify-center w-full md:w-auto' : ''}`}>
-            <div className="w-14 h-14 bg-white rounded-2xl flex items-center justify-center shadow-lg overflow-hidden shrink-0">
-              <img
-                src="/Logotipo_Telefluxo.png"
-                alt="TeleFluxo"
-                className="w-[99%] h-[99%] object-contain scale-[1.0]"
-              />
+            <div className="tf-festive-brand tf-hat-on-icon shrink-0">
+              {isSidebarCollapsed && <SantaHat />}
+              <div className="w-14 h-14 bg-white rounded-2xl flex items-center justify-center shadow-lg overflow-hidden shrink-0">
+                <img
+                  src="/Logotipo_Telefluxo.png"
+                  alt="TeleFluxo"
+                  className="w-[99%] h-[99%] object-contain scale-[1.0]"
+                />
+              </div>
             </div>
 
             {!isSidebarCollapsed && (
-              <span className="text-lg tracking-tighter font-black leading-none">
+              <span className="tf-festive-brand text-lg tracking-tighter font-black leading-none">
+                <SantaHat />
                 TELE<span className="text-orange-500">FLUXO</span>
               </span>
             )}
