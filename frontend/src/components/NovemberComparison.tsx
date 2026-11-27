@@ -1,3 +1,4 @@
+import BlackFridayStores from './BlackFridayStores';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { CalendarDays, X } from 'lucide-react';
 
@@ -88,7 +89,7 @@ function StoresTable({ days, stores, totals, today, week, year }: {
       <tfoot className="bg-slate-100 font-bold"><tr><th scope="row" className={sticky}>Total das lojas</th>
         {values(totals)}</tr></tfoot>
     </table>
-  </div><p className="mt-2 text-xs text-slate-600">O total comparável usa os dias com dados nos dois anos para cada linha. A variação do total é calculada sobre o faturamento somado. O traço indica dado ausente ou percentual sem base.</p></>;
+  </div><p className="mt-2 text-xs text-slate-600"></p></>;
 }
 
 function ComparisonDialog({ year, metric, load, loadStores, close }: Props & { close: () => void }) {
@@ -148,10 +149,11 @@ function ComparisonDialog({ year, metric, load, loadStores, close }: Props & { c
   const aTotal = comparable.reduce((sum, r) => sum + (r.a ?? 0), 0);
   const bTotal = comparable.reduce((sum, r) => sum + (r.b ?? 0), 0);
 
+  const blackLayout = Boolean(loadStores && week);
   return <dialog ref={dialog} onCancel={close} aria-label="Comparativo de novembro"
-    style={{ maxWidth: loadStores ? 1800 : 900 }} className="m-auto max-h-[90vh] w-[96vw] max-w-none overflow-y-auto rounded-2xl bg-white p-4 text-slate-900 shadow-2xl backdrop:bg-slate-950/50 sm:p-6">
+    style={blackLayout ? undefined : { maxWidth: loadStores ? 1800 : 900 }} className={blackLayout ? "bf-dialog" : "m-auto max-h-[90vh] w-[96vw] max-w-none overflow-y-auto rounded-2xl bg-white p-4 text-slate-900 shadow-2xl backdrop:bg-slate-950/50 sm:p-6"}>
     <header className="mb-4 flex items-start justify-between gap-4">
-      <div><h2 className="text-xl font-bold">Comparativo de novembro</h2><p className="text-sm text-slate-600">{metric} · {year} e {year - 1}</p></div>
+      <div><h2 className="text-xl font-bold">{blackLayout ? `Vendas da semana Black Friday · ${year - 1} × ${year}` : "Comparativo de novembro"}</h2><p className="text-sm text-slate-600">{metric} · {year} e {year - 1}</p></div>
       <button type="button" onClick={close} aria-label="Fechar comparativo" className="rounded-lg border p-2"><X size={18}/></button>
     </header>
     <div className="mb-4 flex flex-wrap gap-2">
@@ -160,7 +162,7 @@ function ComparisonDialog({ year, metric, load, loadStores, close }: Props & { c
           className={`rounded-full border px-3 py-2 text-sm font-bold ${week === Boolean(i) ? 'bg-slate-900 text-white' : 'bg-white text-slate-700'}`}>{label}</button>)}
     </div>
     {error ? <p role="alert">{error} <button type="button" className="underline" onClick={() => setRetry(n => n + 1)}>Tentar novamente</button></p>
-      : !data ? <p role="status">Carregando vendas…</p> : stores ? <StoresTable days={rows} stores={stores} totals={data} today={today} week={week} year={year}/> : <>
+      : !data ? <p role="status">Carregando vendas…</p> : blackLayout && stores ? <BlackFridayStores pairs={rows} stores={stores} today={today} year={year}/> : stores ? <StoresTable days={rows} stores={stores} totals={data} today={today} week={week} year={year}/> : <>
       <div className="overflow-x-auto">
         <table className="w-full whitespace-nowrap text-right text-sm tabular-nums [&_td]:px-2 [&_td]:py-2 [&_th]:px-2 [&_th]:py-2">
           <thead className="bg-slate-100"><tr><th className="text-left">{week ? 'Dia da semana' : 'Dia'}</th><th>Data {year - 1}</th><th>Vendas {year - 1}</th><th>Data {year}</th><th>Vendas {year}</th><th>Var. anual</th>{!week && <th>Var. vs. ontem¹</th>}</tr></thead>
