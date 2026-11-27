@@ -35,6 +35,7 @@ import {
   YAxis,
 } from 'recharts';
 import * as XLSX from 'xlsx';
+import NovemberComparison from './NovemberComparison';
 import ExecutiveReportButton from './ExecutiveReportButton';
 import KpiDrilldownDrawer from './KpiDrilldownDrawer';
 import StoreDetailDrawer from './StoreDetailDrawer';
@@ -56,6 +57,7 @@ type MetricKey =
 type DashboardData = {
   success: boolean;
   generatedAt?: string;
+  salesUpdatedAt?: string | null;
   scope?: {
     type: 'network' | 'store';
     label: string;
@@ -207,10 +209,8 @@ const MONTHS = [
 const REGION_COLORS = ['#0f172a', '#f97316', '#2563eb', '#10b981', '#8b5cf6', '#eab308'];
 
 function localIsoDate(date = new Date()) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo',
+    year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 }
 
 function currentPeriod(): PeriodRequest {
@@ -994,9 +994,76 @@ function OperationalPanel({
   );
 }
 
+type DailySale = {
+  data_emissao: string; cnpj_empresa?: string; loja?: string; familia?: string;
+  nome_vendedor?: string; quantidade: number; total_liquido: number;
+};
+type DailyStore = {
+  loja: string; faturamento: number; quantidade: number; aparelhos: number;
+  acessorios: number; peliculas: number;
+};
+
+function dailyGroups(rows: DailySale[], date: string, store: string | null, liquid: boolean,
+  classification: Record<string, StatusLojaLiquida>) {
+  const grouped = new Map<string, DailyStore>();
+  for (const sale of rows) {
+    if (String(sale.data_emissao).slice(0, 10) !== date) continue;
+    const name = normalizarLojaLiquida(sale.cnpj_empresa || sale.loja || '') || 'SEM LOJA';
+    if (store && name !== normalizarLojaLiquida(store)) continue;
+    if (liquid && !lojaEhLiquida(name, classification)) continue;
+    const record = grouped.get(name) ?? { loja: name, faturamento: 0, quantidade: 0,
+      aparelhos: 0, acessorios: 0, peliculas: 0 };
+    const qty = validNumber(sale.quantidade);
+    record.faturamento += validNumber(sale.total_liquido);
+    record.quantidade += qty;
+    const family = String(sale.familia || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    if (/APARELH|SMARTPHONE|CELULAR/.test(family)) record.aparelhos += qty;
+    if (family.includes('ACESS')) record.acessorios += qty;
+    if (family.includes('PELIC')) record.peliculas += qty;
+    grouped.set(name, record);
+  }
+  return [...grouped.values()].sort((a, b) => b.faturamento - a.faturamento || a.loja.localeCompare(b.loja));
+}
+
+function DaySalesPanel({ stores, date, onSelect, insurance }: {
+  stores: DailyStore[]; date: string; onSelect: (store: string) => void; insurance: number | null;
+}) {
+  const sum = (field: Exclude<keyof DailyStore, 'loja'>) => stores.reduce((n, row) => n + row[field], 0);
+  const devices = sum('aparelhos');
+  const conversion = (units: number) => devices > 0
+    ? (100 * units / devices).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%' : '—';
+  return <>
+    <section className="grid grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-5">
+      <KpiCard title="Vendas do dia" value={money(sum('faturamento'))} subtitle={shortDate(date)} icon={CircleDollarSign}/>
+      <KpiCard title="Peças vendidas" value={String(sum('quantidade'))} subtitle="Quantidade do dia" icon={Package}/>
+      <KpiCard title="Lojas com vendas" value={String(stores.length)} subtitle="No filtro selecionado" icon={Store}/>
+      <KpiCard title="Conversão de acessórios" value={conversion(sum('acessorios'))} subtitle="Acessórios por aparelho" icon={ShoppingBag}/>
+      <KpiCard title="Seguros do dia" value={insurance === null ? "—" : money(insurance)} subtitle={insurance === null ? "Sem apuração diária disponível" : "Prêmio do dia"} icon={ShieldCheck}/>
+      <KpiCard title="Conversão de películas" value={conversion(sum('peliculas'))} subtitle="Películas por aparelho" icon={Gauge}/>
+    </section>
+    <section className="mt-4 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-4">
+      <h2 className="mb-3 text-lg font-black">Vendas de hoje por loja</h2>
+      {stores.length ? <table className="w-full whitespace-nowrap text-right text-sm tabular-nums [&_th]:p-2 [&_td]:p-2">
+        <thead className="bg-slate-50"><tr><th className="text-left">Loja</th><th>Faturamento</th><th>Peças</th><th>Aparelhos</th><th>Acessórios</th><th>Películas</th></tr></thead>
+        <tbody>{stores.map(row => <tr key={row.loja} className="border-t"><th className="text-left">
+          <button type="button" onClick={() => onSelect(row.loja)} className="text-orange-700 hover:underline">{row.loja}</button>
+        </th><td>{money(row.faturamento)}</td><td>{row.quantidade}</td><td>{row.aparelhos}</td><td>{row.acessorios}</td><td>{row.peliculas}</td></tr>)}</tbody>
+      </table> : <p className="text-sm text-slate-500">Nenhuma venda registrada hoje para os filtros selecionados.</p>}
+    </section>
+  </>;
+}
+
 export default function Home({ currentUser }: Props) {
   const initialPeriod = useMemo(() => currentPeriod(), []);
-  const today = useMemo(() => localIsoDate(), []);
+  const [today, setToday] = useState(() => localIsoDate());
+  useEffect(() => {
+    const update = () => setToday(localIsoDate());
+    const timer = window.setInterval(update, 30000);
+    window.addEventListener('focus', update);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', update); };
+  }, []);
+  const [todayOnly, setTodayOnly] = useState(false);
+  const [dailyRevision, setDailyRevision] = useState(0);
   const currentYear = Number(today.slice(0, 4));
   const currentMonth = Number(today.slice(5, 7));
 
@@ -1017,7 +1084,9 @@ export default function Home({ currentUser }: Props) {
   const [liquidLoading, setLiquidLoading] = useState(true);
 
 
-  const [periodRequest, setPeriodRequest] = useState<PeriodRequest>(initialPeriod);
+  const [selectedPeriod, setPeriodRequest] = useState<PeriodRequest>(initialPeriod);
+  const periodRequest = useMemo(() => todayOnly ? { startDate: today, endDate: today } : selectedPeriod,
+    [todayOnly, today, selectedPeriod]);
   const [periodOpen, setPeriodOpen] = useState(false);
   const [draftYear, setDraftYear] = useState(Number(initialPeriod.startDate.slice(0, 4)));
   const [draftMonth, setDraftMonth] = useState(Number(initialPeriod.startDate.slice(5, 7)));
@@ -1264,6 +1333,7 @@ export default function Home({ currentUser }: Props) {
   };
 
   const applyPeriod = () => {
+    setTodayOnly(false);
     const prefix = `${draftYear}-${String(draftMonth).padStart(2, '0')}`;
     const isCurrent = draftYear === currentYear && draftMonth === currentMonth;
 
@@ -1288,7 +1358,8 @@ export default function Home({ currentUser }: Props) {
 
   const applyCurrentPeriod = () => {
     resetDraftToCurrent();
-    setPeriodRequest(initialPeriod);
+    setTodayOnly(false);
+    setPeriodRequest(currentPeriod());
     setPeriodOpen(false);
   };
 
@@ -1484,6 +1555,62 @@ export default function Home({ currentUser }: Props) {
     return years;
   }, [currentYear]);
 
+  const loadNovember = useCallback(async (from: string, to: string, signal: AbortSignal) => {
+    const response = await fetch(`${API_URL}/api/home/vendas-novembro?year=${from.slice(0, 4)}`, {
+      headers: { Authorization: `Bearer ${sessionStorage.getItem('telefluxo_metas_token') || ''}` }, signal,
+    });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body?.error || 'Falha ao consultar a Samsung.');
+    const totals = new Map<string, number>();
+    for (const row of body as { date: string; store: string; revenue: number }[]) {
+      if (row.date < from || row.date > to) continue;
+      if (storeFilter && normalizarLojaLiquida(row.store) !== normalizarLojaLiquida(storeFilter)) continue;
+      if (liquidOnly && !lojaEhLiquida(row.store, storeClassification)) continue;
+      totals.set(row.date, (totals.get(row.date) ?? 0) + row.revenue);
+    }
+    return totals;
+  }, [storeFilter, liquidOnly, storeClassification]);
+
+  const dayKey = JSON.stringify([currentUser?.id, today, dailyRevision]);
+  const [dayResult, setDayResult] = useState<{ key: string; rows: DailySale[]; error?: string } | null>(null);
+  useEffect(() => {
+    if (!todayOnly || !currentUser?.id) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ userId: String(currentUser.id), startDate: today, endDate: today });
+    async function loadDay() {
+      try {
+        const response = await fetch(`${API_URL}/sales?${params}`, { signal: controller.signal, cache: 'no-store' });
+        if (!response.ok) throw new Error('Falha ao carregar as vendas do dia.');
+        const body = await response.json();
+        const rows = Array.isArray(body) ? body : body?.sales;
+        if (!Array.isArray(rows)) throw new Error('Resposta inválida ao consultar as vendas do dia.');
+        if (!controller.signal.aborted) setDayResult({ key: dayKey, rows });
+      } catch (error) {
+        if (!controller.signal.aborted) setDayResult({ key: dayKey, rows: [],
+          error: error instanceof Error ? error.message : 'Falha ao carregar as vendas.' });
+      }
+    }
+    void loadDay();
+    return () => controller.abort();
+  }, [dayKey, todayOnly, today, currentUser?.id]);
+  const dayReady = dayResult?.key === dayKey && !dayResult.error;
+  const dayStores = useMemo(() => dailyGroups(dayResult?.rows ?? [], today, storeFilter, liquidOnly, storeClassification),
+    [dayResult, today, storeFilter, liquidOnly, storeClassification]);
+  const dayInsurance = dashboard?.period?.startDate === today && dashboard.period.endDate === today &&
+    dashboard.operations?.insuranceScope === 'selected_period' && Array.isArray(dashboard.stores)
+    ? dashboard.stores.filter(row => (!storeFilter || normalizarLojaLiquida(row.loja) === normalizarLojaLiquida(storeFilter))
+      && (!liquidOnly || lojaEhLiquida(row.loja, storeClassification)))
+      .reduce((total, row) => total + validNumber(row.seguros), 0) : null;
+  const exportDay = () => {
+    if (!dayReady) return;
+    const sheet = XLSX.utils.json_to_sheet(dayStores.map(r => ({ Data: today, Loja: r.loja,
+      Faturamento: r.faturamento, Peças: r.quantidade, Aparelhos: r.aparelhos,
+      Acessórios: r.acessorios, Películas: r.peliculas })));
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, sheet, 'Vendas do dia');
+    XLSX.writeFile(workbook, 'Vendas_Samsung_' + today + '.xlsx');
+  };
+
   const allowedStoreOptions = (dashboard?.scope?.stores || stores.map((item) => item.loja))
     .filter((store) => !liquidOnly || lojaEhLiquida(store, storeClassification));
 
@@ -1520,20 +1647,30 @@ export default function Home({ currentUser }: Props) {
               Olá, {firstName}. <span className="text-orange-500">👋</span>
             </h1>
             <p className="mt-1.5 text-[10px] font-semibold text-slate-400">
-              {effectivePeriod?.label || 'Este mês'}
+              {todayOnly ? 'Hoje · ' + shortDate(today) : effectivePeriod?.label || 'Este mês'}
               {isStoreAnalysis ? ` • ${storeFilter}` : ''}
             </p>
+            {dashboard && <p className="mt-1 text-xs text-slate-500">
+              {dashboard.salesUpdatedAt
+                ? `Vendas atualizadas em ${new Date(dashboard.salesUpdatedAt).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })} (Brasília)`
+                : 'Última atualização das vendas ainda sem registro.'}
+            </p>}
           </div>
 
           <div className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-2">
+            <button type="button" aria-pressed={todayOnly} onClick={() => {
+              setToday(localIsoDate()); setTodayOnly(true); setDailyRevision(n => n + 1); setPeriodOpen(false);
+            }} className={`inline-flex h-11 items-center justify-center gap-2 rounded-2xl border px-4 text-xs font-bold shadow-sm ${todayOnly ? 'border-orange-500 bg-orange-500 text-white' : 'border-slate-200 bg-white text-slate-700'}`}>
+              <CalendarDays size={15}/> Hoje
+            </button>
             <div className="relative col-span-2 sm:col-span-1">
               <button
                 type="button"
-                onClick={openPeriodSelector}
+                onClick={todayOnly ? applyCurrentPeriod : openPeriodSelector}
                 className="col-span-2 inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-3 text-[11px] font-bold text-slate-600 shadow-sm transition hover:border-orange-200 hover:text-orange-700 sm:col-span-1 sm:w-auto sm:justify-start sm:px-4 sm:text-xs"
               >
                 <CalendarDays size={15} className="text-orange-500" />
-                {effectivePeriod?.label || 'Este mês'}
+                {todayOnly ? 'Este mês' : effectivePeriod?.label || 'Este mês'}
                 <ChevronDown size={13} />
               </button>
 
@@ -1649,6 +1786,16 @@ export default function Home({ currentUser }: Props) {
               )}
             </div>
 
+            <details className="relative">
+              <summary className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-700 shadow-sm">
+                <BarChart3 size={15}/> Comparativos
+              </summary>
+              <div className="absolute left-0 z-30 mt-1 min-w-max rounded-xl border bg-white p-2 shadow-lg">
+            <NovemberComparison year={currentYearSelected} load={loadNovember}
+              metric={`Faturamento Samsung · ${storeFilter || scopeLabel}${liquidOnly ? ' · Lojas líquidas' : ''}`}/>
+              </div>
+            </details>
+
             {isNetworkView && (
               <select
                 value={storeFilter || ''}
@@ -1683,19 +1830,20 @@ export default function Home({ currentUser }: Props) {
                 <ShieldCheck size={15} /> Líquido {liquidOnly ? '✓' : ''}
               </button>
             )}
-            <div title={liquidOnly ? 'O relatório executivo existente utiliza a base bruta. Desative Líquido para gerá-lo.' : ''}>
+            {todayOnly ? <button type="button" onClick={exportDay} disabled={!dayReady || !dayStores.length} className="inline-flex h-11 items-center gap-2 rounded-2xl border bg-white px-4 text-xs font-bold disabled:opacity-50"><Download size={15}/> Gerar relatório</button> : <div title={liquidOnly ? 'O relatório executivo existente utiliza a base bruta. Desative Líquido para gerá-lo.' : ''}>
               <ExecutiveReportButton
                 currentUser={currentUser}
                 dashboard={reportDashboard}
                 disabled={viewLoading || liquidOnly}
               />
-            </div>
+            </div>}
             <button
               onClick={() => {
+                if (todayOnly) setDailyRevision(n => n + 1);
                 loadDashboard();
                 if (storeFilter) loadStoreView(storeFilter);
               }}
-              disabled={viewLoading}
+              disabled={todayOnly ? dayResult?.key !== dayKey : viewLoading}
               className="inline-flex h-11 min-w-0 items-center justify-center gap-2 rounded-2xl bg-slate-950 px-3 text-[10px] font-black uppercase tracking-wide text-white shadow-lg transition hover:bg-orange-600 disabled:opacity-50 sm:px-4 sm:text-[11px]"
             >
               <RefreshCw size={14} className={viewLoading ? 'animate-spin' : ''} /> Atualizar
@@ -1709,6 +1857,9 @@ export default function Home({ currentUser }: Props) {
           </div>
         )}
 
+        {todayOnly ? (dayResult?.key !== dayKey ? <p role="status">Carregando vendas de hoje…</p> :
+          dayResult.error ? <p role="alert">{dayResult.error}</p> :
+          <DaySalesPanel stores={dayStores} date={today} insurance={dayInsurance} onSelect={setStoreFilter}/>) : <>
         {(liquidSources.error || liquidOnly) && (
           <div className={`mb-3 mt-1 rounded-xl border px-3 py-2 text-[11px] font-semibold ${
             liquidSources.error ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'
@@ -2165,6 +2316,7 @@ export default function Home({ currentUser }: Props) {
             </div>
           )}
         </section>
+        </>}
       </div>
 
       <KpiDrilldownDrawer

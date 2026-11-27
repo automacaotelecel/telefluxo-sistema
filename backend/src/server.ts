@@ -10308,6 +10308,46 @@ async function cachedAnnualStoreCompare(
   );
 }
 
+app.get('/api/home/vendas-novembro', async (req, res) => {
+    try {
+      const token = String(req.header('authorization') || '').replace(/^Bearer\s+/i, '');
+      const userId = readMetasToken(token);
+      const user = userId ? await prisma.user.findUnique({ where: { id: userId } }) : null;
+      const scopeKey = user && performanceScopeKey(req, user);
+      if (!userId || !scopeKey || String(user?.status).toLowerCase() !== 'active') {
+        return res.status(401).json({ error: 'Sessão inválida. Entre novamente.' });
+      }
+      if (!userHasNetworkScope(user) && !getAllowedStoreNamesFromUser(user).length) {
+        return res.status(403).json({ error: 'Usuário sem loja vinculada.' });
+      }
+      const year = String(req.query.year || '');
+      if (!/^\d{4}$/.test(year)) return res.status(400).json({ error: 'Ano inválido.' });
+      const today = getBrazilTodayIso();
+      const result = await samsungReadCache.load(JSON.stringify(['novembro', scopeKey, year]), async () => {
+        const totals = new Map<string, { date: string; store: string; revenue: number }>();
+        // O histórico e o mês corrente podem vir de bases diferentes.
+        for (const [start, end] of [[year + '-11-01', year + '-11-30'], [year + '-12-01', year + '-12-01']] as const) {
+          if (start > today) continue;
+          const { rows } = await homeLoadSalesRows({ userId, startDate: start, endDate: end < today ? end : today });
+          for (const row of rows) {
+            const date = String(row.data_emissao).slice(0, 10);
+            const store = homeStoreNameFromRow(row);
+            const key = date + '|' + store;
+            const total = totals.get(key) || { date, store, revenue: 0 };
+            total.revenue += homeToNumber(row.total_liquido);
+            totals.set(key, total);
+          }
+        }
+        return Array.from(totals.values());
+      });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(result);
+    } catch (error) {
+      console.error('Erro ao consultar vendas de novembro:', error);
+      return res.status(500).json({ error: 'Falha ao consultar vendas de novembro.' });
+    }
+  });
+
   app.get('/api/home/resumo', async (req, res) => {
   try {
 
@@ -10384,9 +10424,23 @@ async function cachedAnnualStoreCompare(
 
         const visibleStores = snapshot.stores;
 
+        let salesUpdatedAt: string | null = null;
+        if (fs.existsSync(GLOBAL_DB_PATH)) {
+          const db = await open({ filename: GLOBAL_DB_PATH, driver: sqlite3.Database, mode: sqlite3.OPEN_READONLY });
+          try {
+            const installed = await db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='telefluxo_sync_vendas'");
+            if (installed) {
+              const row = await db.get<{ atualizado_em: string }>("SELECT atualizado_em FROM telefluxo_sync_vendas WHERE id=1");
+              salesUpdatedAt = row?.atualizado_em ?? null;
+            }
+          } finally {
+            await db.close();
+          }
+        }
+
         return {
           success: true,
-
+          salesUpdatedAt,
           generatedAt: new Date().toISOString(),
 
           scope: {
@@ -13376,6 +13430,7 @@ app.get('/sales_anuais', async (req, res) => {
 
 // 🛒 ROTA DE SINCRONIZAÇÃO DE VENDAS (RECEBE DO PYTHON)
 // ==========================================
+
 app.post('/api/sync/vendas', async (req, res) => {
     const dados = req.body;
     const reset = req.query.reset === 'true';
@@ -13384,8 +13439,9 @@ app.post('/api/sync/vendas', async (req, res) => {
         return res.status(400).json({ error: "Formato inválido" });
     }
 
+    let db: Awaited<ReturnType<typeof open>> | undefined;
     try {
-        const db = await open({ filename: GLOBAL_DB_PATH, driver: sqlite3.Database });
+        db = await open({ filename: GLOBAL_DB_PATH, driver: sqlite3.Database });
         await db.exec("BEGIN TRANSACTION");
 
         // SEGREDO AQUI: O DROP TABLE apaga a tabela antiga para recriar com a nova coluna "familia"
@@ -13413,7 +13469,8 @@ app.post('/api/sync/vendas', async (req, res) => {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
-        for (const item of dados) {
+        try {
+          for (const item of dados) {
             await stmt.run(
                 item.data_emissao,
                 item.nome_vendedor,
@@ -13424,16 +13481,30 @@ app.post('/api/sync/vendas', async (req, res) => {
                 item.regiao,
                 item.familia || 'OUTROS' // Salva a categoria enviada pelo Python
             );
+          }
+        } finally {
+          await stmt.finalize();
         }
-
-        await stmt.finalize();
+        if (reset || dados.length > 0) {
+            await db.exec(`
+                CREATE TABLE IF NOT EXISTS telefluxo_sync_vendas (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    atualizado_em TEXT NOT NULL
+                );
+                INSERT INTO telefluxo_sync_vendas (id, atualizado_em)
+                VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                ON CONFLICT(id) DO UPDATE SET atualizado_em = excluded.atualizado_em;
+            `);
+        }
         await db.exec("COMMIT");
-        await db.close();
 
         res.json({ success: true, gravados: dados.length });
     } catch (e: any) {
+        if (db) await db.exec("ROLLBACK").catch(() => undefined);
         console.error("Erro Sync Vendas:", e);
         res.status(500).json({ error: e.message });
+    } finally {
+        if (db) await db.close().catch(() => undefined);
     }
 });
 
