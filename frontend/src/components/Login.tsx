@@ -12,32 +12,44 @@ export default function Login({ onLogin }: LoginProps) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
 
-  // Endereço do seu servidor local
-  const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+  const [submitting, setSubmitting] = useState(false);
+  const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+  const apiUrl = (import.meta.env.VITE_API_URL?.trim() || (isLocal
+    ? 'http://localhost:3000'
+    : 'https://telefluxo-aplicacao.onrender.com')).replace(/\/+$/, '');
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
-    setError(''); 
-
+    if (submitting) return;
+    setSubmitting(true);
+    setError('');
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 90_000);
     try {
-      const res = await fetch(`${API_URL}/login`, { 
+      const res = await fetch(`${apiUrl}/login`, {
         method: 'POST',
-        headers: { 
-            'Content-Type': 'application/json' 
-        },
-        body: JSON.stringify({ email, password })
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+        signal: controller.signal,
       });
-
-      if (res.ok) {
-        const user = await res.json();
-        onLogin(user); 
-      } else {
-        // Mensagem profissional e segura
-        setError("E-mail ou senha incorretos.");
+      if (!res.ok) {
+        setError(res.status === 401 ? 'E-mail ou senha incorretos.' :
+          `O servidor de login respondeu com erro (HTTP ${res.status}).`);
+        return;
       }
-    } catch (err) {
-      // Se cair aqui, o servidor está desligado ou o IP mudou
-      setError("Erro de conexão. Verifique se o servidor está ativo.");
+      const user = await res.json().catch(() => null);
+      if (!user?.id) {
+        setError('Resposta de login inválida. Confira o endereço da API no deploy.');
+        return;
+      }
+      onLogin(user);
+    } catch {
+      setError(controller.signal.aborted
+        ? 'O servidor demorou a responder. Tente entrar novamente.'
+        : 'Falha de conexão. Confira se a API de login está disponível.');
+    } finally {
+      window.clearTimeout(timeout);
+      setSubmitting(false);
     }
   }
 
@@ -100,13 +112,13 @@ export default function Login({ onLogin }: LoginProps) {
             </div>
 
             {error && (
-                <div className="bg-red-50 text-red-600 p-3 rounded-lg text-sm font-medium text-center border border-red-100">
+                <div role="alert" className="bg-red-50 text-red-600 p-3 rounded-lg text-sm font-medium text-center border border-red-100">
                     {error}
                 </div>
             )}
 
-            <button type="submit" className="w-full bg-slate-900 text-white font-bold py-3 rounded-lg hover:bg-slate-800 transition flex items-center justify-center gap-2 shadow-lg transform active:scale-95">
-              Entrar <ArrowRight size={18} />
+            <button type="submit" disabled={submitting} aria-busy={submitting} className="w-full bg-slate-900 text-white font-bold py-3 rounded-lg hover:bg-slate-800 transition flex items-center justify-center gap-2 shadow-lg transform active:scale-95">
+              {submitting ? 'Entrando…' : 'Entrar'} <ArrowRight size={18} />
             </button>
           </form>
 
@@ -121,3 +133,6 @@ export default function Login({ onLogin }: LoginProps) {
     </div>
   );
 }
+
+
+
