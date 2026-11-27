@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { Lock, Mail, ArrowRight } from 'lucide-react';
-import { SantaHat, LoginSnow } from './ChristmasDecor';
 
 interface LoginProps {
   onLogin: (userData: any) => void;
@@ -41,18 +40,16 @@ export default function Login({ onLogin }: LoginProps) {
   }
 
   return (
-    <div className="relative isolate min-h-screen bg-slate-900 flex items-center justify-center p-4 font-sans">
-      <LoginSnow />
-      <div className="relative bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col animate-in fade-in zoom-in duration-300">
+    <div className="h-screen bg-slate-900 flex items-center justify-center p-4 font-sans">
+      <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col animate-in fade-in zoom-in duration-300">
         
         {/* Header com Identidade Telecel */}
-        <div className="bg-orange-600 px-8 pt-14 pb-8 text-center flex flex-col items-center justify-center">
-         <div className="tf-login-brand relative w-20 h-20 mb-4">
-            <SantaHat />
+        <div className="bg-orange-600 px-8 py-8 text-center flex flex-col items-center justify-center">
+         <div className="w-20 h-20 bg-white rounded-3xl flex items-center justify-center shadow-2xl overflow-hidden mb-4">
             <img
               src="/logo2.png"
-              alt="Grupo Telecel"
-              className="w-full h-full rounded-3xl bg-white object-contain shadow-2xl"
+              alt="TeleFluxo"
+              className="w-full h-full object-contain scale-[1.00]"
             />
           </div>
           
