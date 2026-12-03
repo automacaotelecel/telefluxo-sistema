@@ -554,10 +554,48 @@ const HeatCell = ({
   );
 };
 
+function monthlyChartData(
+  totalsByYearMonth: Record<string, Record<string, number>>,
+  yearA: string, yearB: string, today: Date,
+) {
+  const currentYear = String(today.getFullYear());
+  const currentMonth = today.getMonth() + 1;
+  const currentDay = today.getDate();
+  const daysInCurrentMonth = new Date(today.getFullYear(), currentMonth, 0).getDate();
+  const monthKeys = MONTH_LABELS.map((_, i) => String(i + 1).padStart(2, '0'));
+  return monthKeys.map((month, idx) => {
+    const totalYearA = yearA ? totalsByYearMonth[yearA]?.[month] || 0 : 0;
+    const totalYearB = yearB ? totalsByYearMonth[yearB]?.[month] || 0 : 0;
+
+    const row: AnyRow = {
+      mes: MONTH_LABELS[idx],
+      mesNumero: month,
+      [yearA]: totalYearA,
+      [`${yearB}_real`]: totalYearB,
+      [`${yearB}_proj`]: 0,
+      [`${yearB}_realLabel`]: totalYearB,
+      [`${yearB}_projLabel`]: 0,
+    };
+
+    if (yearB === currentYear && Number(month) === currentMonth) {
+      const projectedMonth = currentDay > 0 ? (totalYearB / currentDay) * daysInCurrentMonth : totalYearB;
+      const remaining = Math.max(0, projectedMonth - totalYearB);
+      row[`${yearB}_proj`] = remaining;
+      if (remaining > 0) {
+        row[`${yearB}_realLabel`] = 0;
+        row[`${yearB}_projLabel`] = totalYearB + remaining;
+      }
+    }
+
+    return row;
+  });
+}
+
 export default function ComparativoAnual() {
   const [annualRawData, setAnnualRawData] = useState<any[]>([]);
   const [monthlyRawData, setMonthlyRawData] = useState<any[]>([]);
   const [annualStoreCompareRows, setAnnualStoreCompareRows] = useState<any[]>([]);
+  const [insuranceRequest, setInsuranceRequest] = useState<'loading' | 'ready' | 'error'>('loading');
   const [monthlyInsuranceFallback, setMonthlyInsuranceFallback] = useState<any[]>([]);
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [loading, setLoading] = useState(false);
@@ -671,6 +709,7 @@ export default function ComparativoAnual() {
       const dataAnnual = await resAnnual.json();
       const dataMonthly = await resMonthly.json();
 
+      setMonthlyInsuranceFallback([]);
       if (resSegurosMensal && resSegurosMensal.ok) {
         const dataSeg = await resSegurosMensal.json();
         const rankingSeg = Array.isArray(dataSeg?.rankingLojas) ? dataSeg.rankingLojas : [];
@@ -742,25 +781,31 @@ export default function ComparativoAnual() {
   }, [yearsAvailable]);
 
   useEffect(() => {
+    let active = true;
     const loadAnnualStoreCompare = async () => {
       if (!yearA || !yearB) return;
+      setInsuranceRequest('loading');
       try {
         const userId = getUserId();
-        const month = Number(monthFilter || '0');
         const res = await fetch(
-          `${API_URL}/anuais/lojas_compare?userId=${encodeURIComponent(userId)}&yearA=${encodeURIComponent(yearA)}&yearB=${encodeURIComponent(yearB)}&month=${month}`
+          `${API_URL}/anuais/lojas_compare?userId=${encodeURIComponent(userId)}&yearA=${encodeURIComponent(yearA)}&yearB=${encodeURIComponent(yearB)}&month=0`
         );
         if (!res.ok) throw new Error('Rota de comparação anual por lojas não encontrada.');
         const json = await res.json();
         const rows = (json && Array.isArray(json.data) && json.data) || (Array.isArray(json) ? json : []);
+        if (!active) return;
         setAnnualStoreCompareRows(rows);
+        setInsuranceRequest('ready');
       } catch (e: any) {
         console.error(e);
+        if (!active) return;
         setAnnualStoreCompareRows([]);
+        setInsuranceRequest('error');
       }
     };
     loadAnnualStoreCompare();
-  }, [API_URL, yearA, yearB, monthFilter]);
+    return () => { active = false; };
+  }, [API_URL, yearA, yearB, annualRawData]);
 
   const uniqueCategories = useMemo(() => {
     const cats = new Set(
@@ -871,6 +916,7 @@ export default function ComparativoAnual() {
 
   const filteredAnnualStoreCompare = useMemo(() => {
     return annualStoreCompareRows.filter((row) => {
+      if (monthFilter !== '0' && Number(row.mes ?? row.MES) !== Number(monthFilter)) return false;
       const storeName = getStoreName(String(row.loja || row.LOJA || row.cnpj_empresa || row.CNPJ_EMPRESA || ''));
       if (modoAnalise === 'liquido' && (classificacaoPersonalizada[storeName] ?? CLASSIFICACAO_PADRAO[storeName] ?? 'PENDENTE') !== 'OK') return false;
       if (selectedStores.length > 0 && !selectedStores.map((s) => s.toUpperCase()).includes(storeName.toUpperCase())) {
@@ -878,7 +924,7 @@ export default function ComparativoAnual() {
       }
       return true;
     });
-  }, [annualStoreCompareRows, selectedStores, modoAnalise, classificacaoPersonalizada]);
+  }, [annualStoreCompareRows, monthFilter, selectedStores, modoAnalise, classificacaoPersonalizada]);
 
   const computed = useMemo(() => {
     const today = new Date();
@@ -922,35 +968,8 @@ export default function ComparativoAnual() {
       totalByYear[ym.year] += total;
     }
 
-    let currentMonthRealYearB = 0;
-
-    const chartData = monthKeys.map((month, idx) => {
-      const totalYearA = yearA ? totalsByYearMonth[yearA]?.[month] || 0 : 0;
-      const totalYearB = yearB ? totalsByYearMonth[yearB]?.[month] || 0 : 0;
-
-      const row: AnyRow = {
-        mes: MONTH_LABELS[idx],
-        mesNumero: month,
-        [yearA]: totalYearA,
-        [`${yearB}_real`]: totalYearB,
-        [`${yearB}_proj`]: 0,
-        [`${yearB}_realLabel`]: totalYearB,
-        [`${yearB}_projLabel`]: 0,
-      };
-
-      if (yearB === currentYear && Number(month) === currentMonth) {
-        currentMonthRealYearB = totalYearB;
-        const projectedMonth = currentDay > 0 ? (totalYearB / currentDay) * daysInCurrentMonth : totalYearB;
-        const remaining = Math.max(0, projectedMonth - totalYearB);
-        row[`${yearB}_proj`] = remaining;
-        if (remaining > 0) {
-          row[`${yearB}_realLabel`] = 0;
-          row[`${yearB}_projLabel`] = totalYearB + remaining;
-        }
-      }
-
-      return row;
-    });
+    const currentMonthRealYearB = totalsByYearMonth[yearB]?.[String(currentMonth).padStart(2, '0')] || 0;
+    const chartData = monthlyChartData(totalsByYearMonth, yearA, yearB, today);
 
     const totalA = yearA ? totalByYear[yearA] || 0 : 0;
     const totalB = yearB ? totalByYear[yearB] || 0 : 0;
@@ -966,18 +985,17 @@ export default function ComparativoAnual() {
     const hasExplicitDateFilter = Boolean(startDate || endDate);
     const hasSingleMonthFilter = monthFilter !== '0';
 
-    let localYearForecast = totalB;
+    let forecastFactor = 1;
     let trendLabel = 'Ano fechado';
 
     if (yearB === currentYear && !hasExplicitDateFilter) {
       if (hasSingleMonthFilter && Number(monthFilter) === currentMonth) {
-        localYearForecast = totalB - currentMonthRealYearB + (currentDay > 0 ? (currentMonthRealYearB / currentDay) * daysInCurrentMonth : currentMonthRealYearB);
+        forecastFactor = daysInCurrentMonth / currentDay;
         trendLabel = 'Projeção do mês atual no recorte';
       } else if (!hasSingleMonthFilter) {
-        localYearForecast = daysPassedInYear > 0 ? (totalB / daysPassedInYear) * daysInYear : totalB;
+        forecastFactor = daysInYear / daysPassedInYear;
         trendLabel = 'Projeção anual pelo ritmo atual';
       } else {
-        localYearForecast = totalB;
         trendLabel = 'Filtro de mês fechado';
       }
     } else if (hasExplicitDateFilter) {
@@ -991,6 +1009,7 @@ export default function ComparativoAnual() {
       return entries[0] || { nome: '—', total: 0 };
     };
 
+    const localYearForecast = totalB * forecastFactor;
     const bestB = yearB ? bestStoreByYear(yearB) : { nome: '—', total: 0 };
     const growthVsYearA = totalA > 0 ? ((localYearForecast - totalA) / totalA) * 100 : 0;
 
@@ -1006,6 +1025,7 @@ export default function ComparativoAnual() {
           ? Math.max(currentMonthRealYearB, (currentMonthRealYearB / currentDay) * daysInCurrentMonth)
           : currentMonthRealYearB,
       localYearForecast: Math.max(localYearForecast, totalB),
+      forecastFactor,
       trendLabel,
       growthVsYearA,
       cutoffLabel:
@@ -1018,61 +1038,70 @@ export default function ComparativoAnual() {
   }, [filteredRawData, yearA, yearB, monthFilter, startDate, endDate]);
 
   const segurosComputed = useMemo(() => {
-    const byYear: Record<string, { total: number; qtd: number }> = {
-      [yearA]: { total: 0, qtd: 0 },
-      [yearB]: { total: 0, qtd: 0 },
+    const today = new Date();
+    const currentYear = String(today.getFullYear());
+    const currentMonth = today.getMonth() + 1;
+    const monthly: Record<string, Record<string, number>> = { [yearA]: {}, [yearB]: {} };
+    const quantities: Record<string, number> = { [yearA]: 0, [yearB]: 0 };
+    const official = new Set<string>();
+    const rawPeriods = new Set<string>();
+    const storePeriod = (year: string, month: number, store: string) =>
+      JSON.stringify([year, month, store.toUpperCase()]);
+    const add = (year: string, month: number, total: number, qty: number) => {
+      const key = String(month).padStart(2, '0');
+      monthly[year][key] = (monthly[year][key] || 0) + total;
+      quantities[year] += qty;
     };
-
     for (const row of filteredAnnualStoreCompare) {
-      const year = String(row.ano || row.ANO || '');
-      if (year !== yearA && year !== yearB) continue;
-
-      byYear[year] = {
-        total: (byYear[year]?.total || 0) + toNumberSafe(row.seguro_total || row.SEGURO_TOTAL || 0),
-        qtd: (byYear[year]?.qtd || 0) + toNumberSafe(row.seguro_qtd || row.SEGURO_QTD || 0),
-      };
-    }
-
-    const hasInsurance = Object.values(byYear).some((item) => item.total !== 0 || item.qtd !== 0);
-
-    if (!hasInsurance) {
-      for (const row of filteredRawData) {
-        const ym = extractYearMonth(getDateValue(row));
-        if (!ym || (ym.year !== yearA && ym.year !== yearB)) continue;
-        if (!isInsuranceRow(row)) continue;
-
-        byYear[ym.year].total += getTotal(row);
-        byYear[ym.year].qtd += getQuantity(row) || 1;
-      }
-
-      const now = new Date();
-      const curYear = String(now.getFullYear());
-      const curMonth = String(now.getMonth() + 1);
-      if (
-        byYear[curYear] &&
-        byYear[curYear].total === 0 &&
-        (monthFilter === '0' || monthFilter === curMonth)
-      ) {
-        for (const sRow of monthlyInsuranceFallback) {
-          const storeName = getStoreName(String(sRow.loja || ''));
-          if (modoAnalise === 'liquido' && (classificacaoPersonalizada[storeName] ?? CLASSIFICACAO_PADRAO[storeName] ?? 'PENDENTE') !== 'OK') continue;
-          if (
-            selectedStores.length > 0 &&
-            !selectedStores.map((s) => s.toUpperCase()).includes(storeName.toUpperCase())
-          ) {
-            continue;
-          }
-          byYear[curYear].total += toNumberSafe(sRow.valorSeguro || sRow.seguros || 0);
-          byYear[curYear].qtd += toNumberSafe(sRow.qtdSeguros || 0);
-        }
+      const year = String(row.ano ?? row.ANO);
+      const month = Number(row.mes ?? row.MES);
+      if (!(year in monthly) || !(month >= 1 && month <= 12)) continue;
+      const total = toNumberSafe(row.seguro_total ?? row.SEGURO_TOTAL);
+      const qty = toNumberSafe(row.seguro_qtd ?? row.SEGURO_QTD);
+      if (total || qty || row.seguro_disponivel) {
+        const store = getStoreName(String(row.loja || row.LOJA || row.cnpj_empresa || row.CNPJ_EMPRESA || ''));
+        official.add(storePeriod(year, month, store));
+        add(year, month, total, qty);
       }
     }
-
+    for (const row of filteredRawData) {
+      const ym = extractYearMonth(getDateValue(row));
+      if (!ym || !(ym.year in monthly) || !isInsuranceRow(row)) continue;
+      const month = Number(ym.month);
+      const period = storePeriod(ym.year, month, getStoreName(getStoreRaw(row)));
+      if (official.has(period)) continue;
+      rawPeriods.add(period);
+      add(ym.year, month, getTotal(row), getQuantity(row) || 1);
+    }
+    if (currentYear in monthly
+        && (monthFilter === '0' || Number(monthFilter) === currentMonth)) {
+      for (const row of monthlyInsuranceFallback) {
+        const store = getStoreName(String(row.loja || ''));
+        const period = storePeriod(currentYear, currentMonth, store);
+        if (official.has(period) || rawPeriods.has(period)) continue;
+        if (modoAnalise === 'liquido' && (classificacaoPersonalizada[store] ?? CLASSIFICACAO_PADRAO[store] ?? 'PENDENTE') !== 'OK') continue;
+        if (selectedStores.length && !selectedStores.some(s => s.toUpperCase() === store.toUpperCase())) continue;
+        add(currentYear, currentMonth, toNumberSafe(row.valorSeguro ?? row.seguros), toNumberSafe(row.qtdSeguros));
+      }
+    }
+    const summary = (year: string) => ({
+      total: Object.values(monthly[year]).reduce((sum, value) => sum + value, 0),
+      qtd: quantities[year],
+    });
     return {
-      yearA: byYear[yearA] || { total: 0, qtd: 0 },
-      yearB: byYear[yearB] || { total: 0, qtd: 0 },
+      yearA: summary(yearA),
+      yearB: summary(yearB),
+      chartData: monthlyChartData(monthly, yearA, yearB, today),
     };
   }, [filteredAnnualStoreCompare, filteredRawData, monthlyInsuranceFallback, selectedStores, monthFilter, yearA, yearB, modoAnalise, classificacaoPersonalizada]);
+
+  const insuranceNotice = startDate || endDate || categoryFilter !== 'TODAS'
+    ? 'Seguros disponíveis por mês e loja. Para consultar, limpe os filtros de datas e categoria.'
+    : insuranceRequest === 'loading' ? 'Carregando seguros…'
+    : insuranceRequest === 'error' ? 'Seguros indisponíveis. Clique em Atualizar para tentar novamente.'
+    : '';
+  const combinedActual = computed.totalB + segurosComputed.yearB.total;
+  const combinedForecast = computed.localYearForecast + Math.max(segurosComputed.yearB.total, segurosComputed.yearB.total * computed.forecastFactor);
 
   /* ============================================================================
      CÁLCULO DA ABA: "VISÃO POR LOJA" (FATURAMENTO, SEGURO E MÊS A MÊS)
@@ -1742,7 +1771,7 @@ export default function ComparativoAnual() {
               icon={<Store size={16} />}
               value={formatMoney(computed.totalB)}
               valueClass="text-orange-600"
-              subtitle={`Melhor loja: ${computed.bestB.nome}\n${formatMoney(computed.bestB.total)}`}
+              subtitle={`${insuranceNotice || `Faturamento ${yearB} + seguros: ${formatMoney(combinedActual)}`}\nMelhor loja: ${computed.bestB.nome}\n${formatMoney(computed.bestB.total)}`}
             />
 
             <SmallMetricCard
@@ -1758,7 +1787,7 @@ export default function ComparativoAnual() {
               icon={<TrendingUp size={16} />}
               value={formatMoney(computed.localYearForecast)}
               valueClass="text-orange-700"
-              subtitle={`${computed.trendLabel}
+              subtitle={`${insuranceNotice || `Tendência faturamento + seguros: ${formatMoney(combinedForecast)}`}\n${computed.trendLabel}
 Total real ${yearB}: ${formatMoney(computed.totalB)}
 Crescimento: ${computed.growthVsYearA >= 0 ? '+' : ''}${computed.growthVsYearA.toFixed(2)}%`}
             />
@@ -1766,9 +1795,9 @@ Crescimento: ${computed.growthVsYearA >= 0 ? '+' : ''}${computed.growthVsYearA.t
             <SmallMetricCard
               title="Seguros"
               icon={<ShieldCheck size={16} />}
-              value={formatMoney(segurosComputed.yearB.total)}
+              value={insuranceNotice ? '—' : formatMoney(segurosComputed.yearB.total)}
               valueClass="text-slate-900"
-              subtitle={`Qtd. seguros (${yearB}): ${Math.round(segurosComputed.yearB.qtd).toLocaleString('pt-BR')}\nSeguros ${yearA}: ${formatMoney(segurosComputed.yearA.total)}`}
+              subtitle={insuranceNotice || `Qtd. seguros (${yearB}): ${Math.round(segurosComputed.yearB.qtd).toLocaleString('pt-BR')}\nSeguros ${yearA}: ${formatMoney(segurosComputed.yearA.total)}`}
             />
 
             <SmallMetricCard
@@ -1850,11 +1879,15 @@ Crescimento: ${computed.growthVsYearA >= 0 ? '+' : ''}${computed.growthVsYearA.t
             </SmallMetricCard>
           </div>
 
-          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm mb-6">
+          {[
+            { title: 'Vendas por Mês', data: computed.chartData, notice: '' },
+            { title: 'Seguros por Mês', data: segurosComputed.chartData, notice: insuranceNotice },
+          ].map(({ title, data, notice }) => (
+          <div key={title} className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm mb-6">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
               <div className="flex items-center gap-2">
                 <div className="p-1.5 rounded-lg bg-orange-50 text-orange-600"><Activity size={16} /></div>
-                <h3 className="font-black text-slate-700 uppercase text-xs">Vendas por Mês ({yearA} x {yearB})</h3>
+                <h3 className="font-black text-slate-700 uppercase text-xs">{title} ({yearA} x {yearB})</h3>
               </div>
 
               <div className="flex flex-wrap items-center gap-5">
@@ -1864,10 +1897,11 @@ Crescimento: ${computed.growthVsYearA >= 0 ? '+' : ''}${computed.growthVsYearA.t
               </div>
             </div>
 
+            {notice ? <p className="text-sm text-slate-500">{notice}</p> : (
             <div className="h-[320px] w-full min-w-0">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
-                  data={computed.chartData}
+                  data={data}
                   margin={{ top: 20, right: 10, left: 10, bottom: 0 }}
                   barGap={3}
                   barCategoryGap="18%"
@@ -1941,7 +1975,9 @@ Crescimento: ${computed.growthVsYearA >= 0 ? '+' : ''}${computed.growthVsYearA.t
                 </BarChart>
               </ResponsiveContainer>
             </div>
+            )}
           </div>
+          ))}
         </>
       )}
 
