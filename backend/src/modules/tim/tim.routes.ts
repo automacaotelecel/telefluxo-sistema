@@ -11,6 +11,8 @@ import { readMetasToken, verifyMetasToken } from '../metas/metas.session';
 import { KINDS, SCHEMA, METRICS, PRIMARY, table, fields, validatedRows, partitions, accessScope, scopeWhere, validDate, BURST_SCHEMA, validateBurst, normalize } from './tim.core';
 import type { Kind, Scope, Scalar, Row, BurstRow } from './tim.core';
 import { TIM_ANNUAL_SCHEMA, validateAnnualPayload, readAnnualYear } from './tim.annual';
+import { TIM_ANNUAL_DETAILS_SCHEMA, validateDetails, queryTimDetails } from './tim.annual.details';
+import { stockSuggestions } from './tim.stock.recommendations';
 
 type DB=Awaited<ReturnType<typeof open>>;
 type Params={prisma:PrismaClient;dbPath:string};
@@ -79,7 +81,7 @@ export function createTimRoutes({prisma,dbPath}:Params){
   // Open lazily, so enabling TIM doesn't block Samsung startup if the disk is offline.
   let initialized:Promise<void>|null=null;
   const ensure=()=> {
-    if(!initialized) initialized=(async()=>{fs.mkdirSync(path.dirname(dbPath),{recursive:true});const db=await open({filename:dbPath,driver:sqlite3.Database});try{await db.exec('PRAGMA busy_timeout=30000; PRAGMA journal_mode=WAL;');await db.exec(SCHEMA);await db.exec(BURST_SCHEMA);await db.exec(TIM_ANNUAL_SCHEMA);}finally{await db.close();}})().catch(e=>{initialized=null;throw e;});
+    if(!initialized) initialized=(async()=>{fs.mkdirSync(path.dirname(dbPath),{recursive:true});const db=await open({filename:dbPath,driver:sqlite3.Database});try{await db.exec('PRAGMA busy_timeout=30000; PRAGMA journal_mode=WAL;');await db.exec(SCHEMA);await db.exec(BURST_SCHEMA);await db.exec(TIM_ANNUAL_SCHEMA);await db.exec(TIM_ANNUAL_DETAILS_SCHEMA);}finally{await db.close();}})().catch(e=>{initialized=null;throw e;});
     return initialized;
   };
   async function connect(){await ensure();const db=await open({filename:dbPath,driver:sqlite3.Database});await db.exec('PRAGMA busy_timeout=30000;');return db;}
@@ -190,6 +192,38 @@ export function createTimRoutes({prisma,dbPath}:Params){
       return res.status(500).json({error:'Falha ao importar histórico TIM; nenhum dado foi substituído.'});
     }finally{if(db)await db.close().catch(()=>undefined);}
   });
+  // Vendedores/produtos históricos: carga isolada mensal, sem modificar vendas operacionais ou Samsung.
+  router.post('/annual/details/sync',async(req,res)=>{
+    const expected=String(process.env.TIM_SYNC_TOKEN||'');
+    if(expected.length<32)return res.status(503).json({error:'TIM_SYNC_TOKEN não configurado.'});
+    if(!secureEq(expected,bearer(req)))return res.status(401).json({error:'Token de sincronização inválido.'});
+    let payload:ReturnType<typeof validateDetails>;
+    try{
+      const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit'}).formatToParts(new Date());
+      const month=`${parts.find(x=>x.type==='year')?.value}-${parts.find(x=>x.type==='month')?.value}`;
+      payload=validateDetails(req.body,month);
+    }catch(e){return res.status(400).json({error:errorMessage(e)});}
+    let db:DB|undefined,begun=false;
+    try{
+      db=await connect();await db.exec('BEGIN IMMEDIATE');begun=true;
+      const closed=await db.get<{n:number}>("SELECT COUNT(*) AS n FROM tim_annual_months WHERE month=?",payload.month);
+      if(!closed?.n)throw new Error('Importe antes o resumo anual desta competência.');
+      const total=await db.get<{cents:number}>("SELECT SUM(cents) AS cents FROM tim_annual_summary WHERE month=? AND source='sales'",payload.month);
+      if(Number(total?.cents??NaN)!==payload.revenue_cents)throw new Error('Detalhamento não confere com o histórico anual já publicado.');
+      const old=await db.get<{digest:string}>("SELECT digest FROM tim_annual_detail_months WHERE month=?",payload.month);
+      if(old?.digest===payload.digest){await db.exec('COMMIT');begun=false;return res.json({ok:true,replayed:true,month:payload.month,sellers:payload.sellers.length,products:payload.products.length});}
+      await db.run('DELETE FROM tim_annual_sellers_daily WHERE date>=? AND date<?',`${payload.month}-01`,`${payload.month}-32`);
+      await db.run('DELETE FROM tim_annual_products_daily WHERE date>=? AND date<?',`${payload.month}-01`,`${payload.month}-32`);
+      const ss=await db.prepare('INSERT INTO tim_annual_sellers_daily(date,store,area,region,seller,category,cents,quantity_milli,records) VALUES(?,?,?,?,?,?,?,?,?)');
+      try{for(const r of payload.sellers)await ss.run(r.date,r.store,r.area,r.region,r.seller,r.category,r.cents,r.quantity_milli,r.records);}finally{await ss.finalize();}
+      const sp=await db.prepare('INSERT INTO tim_annual_products_daily(date,store,area,region,category,product_code,product,cents,quantity_milli,records) VALUES(?,?,?,?,?,?,?,?,?,?)');
+      try{for(const r of payload.products)await sp.run(r.date,r.store,r.area,r.region,r.category,r.product_code,r.product,r.cents,r.quantity_milli,r.records);}finally{await sp.finalize();}
+      await db.run(`INSERT INTO tim_annual_detail_months(month,digest,imported_at,revenue_cents,seller_groups,product_groups) VALUES(?,?,datetime('now'),?,?,?) ON CONFLICT(month) DO UPDATE SET digest=excluded.digest,imported_at=excluded.imported_at,revenue_cents=excluded.revenue_cents,seller_groups=excluded.seller_groups,product_groups=excluded.product_groups`,payload.month,payload.digest,payload.revenue_cents,payload.sellers.length,payload.products.length);
+      await db.exec('COMMIT');begun=false;timReadCache.invalidate();
+      return res.json({ok:true,replayed:false,month:payload.month,sellers:payload.sellers.length,products:payload.products.length,revenue:payload.revenue_cents/100});
+    }catch(e){if(begun&&db)await db.exec('ROLLBACK').catch(()=>undefined);console.error('[TIM] details/sync',errorMessage(e));return res.status(409).json({error:errorMessage(e)});}
+    finally{if(db)await db.close().catch(()=>undefined);}
+  });
   router.use(readAuth);
   router.get('/annual/summary',async(req,res)=>{
     const year=Number(q(req,'year')||'2026'), previous=Number(q(req,'previous')||String(year-1));
@@ -210,6 +244,36 @@ export function createTimRoutes({prisma,dbPath}:Params){
     }catch(err){console.error('[TIM] annual/summary',errorMessage(err));return res.status(500).json({error:'Não foi possível carregar o resumo anual TIM.'});}
   });
 
+  router.get('/annual/details',async(req,res)=>{
+    const from=q(req,'from'),to=q(req,'to'),view=q(req,'view');
+    if(!validDate(from)||!validDate(to)||from>to||from.slice(0,4)!==to.slice(0,4)||!['sellers','products','categories','daily'].includes(view))return res.status(400).json({error:'Período ou modo inválido. Escolha datas no mesmo ano.'});
+    const page=Math.min(10000,Math.max(1,Number.parseInt(q(req,'page')||'1',10)||1));
+    const size=Math.min(400,Math.max(10,Number.parseInt(q(req,'size')||'100',10)||100));
+    const scope:Scope=res.locals.timScope;
+    try{
+      const cacheKey=JSON.stringify(['annual-details',res.locals.timUserId,scope.network,[...scope.stores].sort(),from,to,view,q(req,'store'),q(req,'area'),q(req,'region'),q(req,'seller'),q(req,'category'),page,size]);
+      const result=await timReadCache.load(cacheKey,async()=>{
+        let db:DB|undefined;
+        try{db=await connect();return await queryTimDetails(db as any,scope,from,to,view as any,{store:q(req,'store'),area:q(req,'area'),region:q(req,'region'),seller:q(req,'seller'),category:q(req,'category'),page,size});}
+        finally{if(db)await db.close().catch(()=>undefined);}
+      });
+      return res.json(result);
+    }catch(e){console.error('[TIM] annual/details',errorMessage(e));return res.status(500).json({error:'Falha ao consultar detalhes anuais da TIM.'});}
+  });
+  router.get('/stock/recommendations',async(req,res)=>{
+    const mode=q(req,'mode');
+    if(!['malote','remanejamento'].includes(mode))return res.status(400).json({error:'Tipo de sugestão inválido.'});
+    const days=Math.min(60,Math.max(14,Number.parseInt(q(req,'days')||'30',10)||30));
+    const scope:Scope=res.locals.timScope, store=q(req,'store');
+    if(store&&!scope.network&&!scope.stores.includes(store))return res.status(403).json({error:'Filial não autorizada.'});
+    try{
+      const key=JSON.stringify(['stock-recommendations',res.locals.timUserId,scope.network,[...scope.stores].sort(),mode,days,store]);
+      const result=await timReadCache.load(key,async()=>{
+        let db:DB|undefined;try{db=await connect();return await stockSuggestions(db as any,scope,mode as 'malote'|'remanejamento',days,store);}finally{if(db)await db.close().catch(()=>undefined);}
+      });
+      return res.json(result);
+    }catch(e){console.error('[TIM] stock suggestions',errorMessage(e));return res.status(500).json({error:'Falha ao calcular sugestões de estoque TIM.'});}
+  });
   router.get('/metadata',async(_req,res)=>{
     try{
       const scope:Scope=res.locals.timScope;

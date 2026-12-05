@@ -361,3 +361,26 @@
 .tf-tim-annual-disclaimer{font-size:11px;color:#71809a;margin:0 4px 8px}
 @media(max-width:1100px){.tf-tim-annual-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){.tf-tim-annual-cards{grid-template-columns:1fr}.tf-tim-annual-source{flex-wrap:wrap}.tf-tim-annual-source span{flex-basis:100%}.tf-tim-annual-trend{flex-wrap:wrap}.tf-tim-annual-trend span{margin-left:0}.tf-tim-annual-filterbar label{flex:1;min-width:130px}}
+
+/* TIM 2026 - consultas compactas por período, vendedor, produto e estoque. */
+.tf-tim-drill-panel{display:flex;flex-direction:column;gap:12px;min-width:0}
+.tf-tim-drill-controls{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;padding:11px 0}
+.tf-tim-drill-controls .tf-tim-field{min-width:152px;max-width:250px;flex:1}
+.tf-tim-drill-controls .tf-tim-field span{font-size:10px;font-weight:800;color:#65758a;display:block;margin-bottom:6px}
+.tf-tim-drill-submit{display:flex;align-items:center;justify-content:center;gap:7px;height:36px;padding:0 14px;background:#002198;color:white;border:0;border-radius:8px;font-size:12px;font-weight:800;cursor:pointer}
+.tf-tim-drill-submit:hover{background:#003bc8}
+.tf-tim-drill-panel .tf-tim-tabs button{display:flex;align-items:center;gap:5px}
+.tf-tim-drill-total{display:flex;align-items:center;gap:15px;padding:11px 13px;background:#f1f5fc;border:1px solid #e0e8f5;border-radius:9px;flex-wrap:wrap}
+.tf-tim-drill-total span{color:#536b88;font-size:12px;font-weight:800}
+.tf-tim-drill-total strong{font-weight:900;font-size:17px;color:#002198}
+.tf-tim-drill-total small{font-size:10px;color:#74829b;margin-left:auto}
+.tf-tim-drill-pagination{display:flex;justify-content:flex-end;align-items:center;gap:10px;padding:11px 0;color:#71829a;font-weight:700;font-size:12px}
+.tf-tim-drill-day{display:flex;flex-direction:column;align-items:stretch;gap:12px;padding-top:12px;grid-column:1/-1}
+.tf-tim-drill-day>.tf-tim-secondary{align-self:flex-start}
+.tf-tim-stock-suggestions{display:flex;flex-direction:column;gap:11px}
+.tf-tim-stock-suggestions .tf-tim-notice{display:flex;align-items:center;gap:8px;font-size:11px}
+.tf-tim-stock-suggestions .tf-tim-table td small{font-size:10px;color:#64748b}
+.tf-tim-bar-label{font-size:10px;fill:#143b93;font-weight:800;pointer-events:none}
+.tf-tim-annual-chart .recharts-rectangle{cursor:pointer}
+.tf-tim-annual-chart{height:342px}
+@media(max-width:680px){.tf-tim-drill-controls .tf-tim-field{min-width:120px}.tf-tim-drill-total small{margin-left:0;flex-basis:100%}.tf-tim-bar-label{font-size:8px}}

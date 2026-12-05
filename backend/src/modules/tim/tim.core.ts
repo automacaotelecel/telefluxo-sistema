@@ -30,7 +30,7 @@ export const METRICS: Record<Kind,string> = {
   sales:`COUNT(*) AS records, COALESCE(SUM(revenue),0) AS revenue, COALESCE(SUM(source_total),0) AS source_total, SUM(liquid_total) AS liquid_total,
     SUM(CASE WHEN order_type IN ('VENDA','DEVOLUCAO') THEN quantity ELSE 0 END) AS quantity,
     SUM(CASE WHEN category='APARELHO' AND order_type IN ('VENDA','DEVOLUCAO') THEN quantity ELSE 0 END) AS devices,
-    SUM(CASE WHEN category='ACESSORIO' AND order_type IN ('VENDA','DEVOLUCAO') THEN quantity ELSE 0 END) AS accessories,
+    SUM(CASE WHEN category IN ('ACESSORIO','ACESSORIOS TIM') AND order_type IN ('VENDA','DEVOLUCAO') THEN quantity ELSE 0 END) AS accessories,
     SUM(CASE WHEN film=1 AND order_type IN ('VENDA','DEVOLUCAO') THEN quantity ELSE 0 END) AS films,
     COUNT(DISTINCT CASE WHEN order_type='VENDA' THEN order_id || '|' || store || '|' || date END) AS orders,
     SUM(CASE WHEN order_type='VENDA' THEN revenue ELSE 0 END) AS gross_sales,
