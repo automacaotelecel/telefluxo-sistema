@@ -321,3 +321,43 @@
 
 .tf-tim-smart-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;padding:4px 16px 18px}.tf-tim-smart-card{border:1px solid #d8e1f0;border-left:3px solid #003bd4;border-radius:14px;background:#fff;box-shadow:0 2px 10px #172c4a08;padding:14px;display:flex;flex-direction:column;gap:12px}.tf-tim-smart-card>header{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.tf-tim-smart-card>header small{display:block;font-size:10px;color:#64748b;letter-spacing:.4px;font-weight:800;text-transform:uppercase}.tf-tim-smart-card>header strong{display:block;font-size:18px;line-height:1.2;color:#101a32}.tf-tim-smart-card>header span{font-size:11px;color:#002198;background:#edf2ff;border-radius:999px;padding:6px 10px;font-weight:800;white-space:nowrap}.tf-tim-smart-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.tf-tim-smart-totals>div{background:#f6f8fb;border-radius:10px;padding:10px 11px}.tf-tim-smart-totals small{display:block;font-size:10px;color:#64748b;font-weight:700}.tf-tim-smart-totals b{display:block;margin-top:5px;font-size:22px;color:#002198;font-weight:850}.tf-tim-smart-stores{display:flex;flex-direction:column;gap:8px}.tf-tim-smart-stores>div{border-top:1px solid #edf1f6;padding-top:8px}.tf-tim-smart-stores>div:first-child{border-top:0;padding-top:0}.tf-tim-smart-stores strong{color:#101a32;font-size:12px}.tf-tim-smart-stores small{display:block;color:#64748b;font-size:10px;margin-top:2px}.tf-tim-smart-badges{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}.tf-tim-smart-badges span{font-size:10px;background:#f6f8fb;border-radius:999px;padding:5px 8px;color:#32425f}.tf-tim-smart-badges b{color:#002198}.tf-tim-smart-stores p{margin:6px 0 0;color:#64748b;font-size:10px;line-height:1.35}
 @media(max-width:900px){.tf-tim-smart-grid{grid-template-columns:1fr;padding:2px 10px 12px}.tf-tim-smart-card>header{flex-direction:column}.tf-tim-smart-totals{grid-template-columns:1fr 1fr}.tf-tim-smart-totals>div:last-child{grid-column:1/-1}}
+
+/* TIM - Histórico anual compactado, independente do operacional */
+.tf-tim-annual-compact{display:flex;flex-direction:column;gap:14px;color:#0d1833}
+.tf-tim-annual-source{display:flex;align-items:center;gap:12px;background:#edf3ff;border:1px solid #d8e5ff;padding:12px 16px;border-radius:13px;color:#002198}
+.tf-tim-annual-source span{flex:1;font-size:12px;color:#536d91}
+.tf-tim-annual-filterbar{display:flex;gap:12px;align-items:end;flex-wrap:wrap;padding:13px 16px;border:1px solid #e1e8f1;background:white;border-radius:13px}
+.tf-tim-annual-filterbar label,.tf-tim-annual-panel-title label{font-size:11px;font-weight:800;color:#60738e;display:flex;flex-direction:column;gap:6px;min-width:170px}
+.tf-tim-annual-filterbar select,.tf-tim-annual-panel-title select{min-height:35px;padding:7px 11px;border:1px solid #d9e1ed;border-radius:8px;background:#f9fbfe;color:#122746;font-weight:650;max-width:270px}
+.tf-tim-annual-reset{font-size:11px;font-weight:800;color:#002198;background:#edf3ff;border:1px solid #d9e6ff;border-radius:8px;padding:10px 14px;cursor:pointer}
+.tf-tim-annual-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.tf-tim-annual-kpi{background:white;border:1px solid #e2e8f1;border-top:3px solid #003bd4;border-radius:13px;padding:15px;box-shadow:0 5px 12px #0e23420b;min-width:0}
+.tf-tim-annual-kpi-head{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#6780a2;text-transform:uppercase;font-size:10px;letter-spacing:.05em;font-weight:850}
+.tf-tim-annual-kpi-head svg{color:#002198}
+.tf-tim-annual-kpi strong{display:block;font-size:clamp(17px,1.75vw,27px);letter-spacing:-.6px;font-weight:900;margin:13px 0 7px;overflow-wrap:anywhere}
+.tf-tim-annual-kpi small{color:#7183a0;font-size:11px}
+.tf-tim-annual-trend{padding:14px 18px;background:#f1f7ff;border:1px solid #d5e5fd;border-radius:11px;display:flex;align-items:center;gap:12px;font-size:13px;color:#294e8b}
+.tf-tim-annual-trend span{margin-left:auto}
+.tf-tim-annual-trend b{color:#002198}
+.tf-tim-annual-panel{background:white;border:1px solid #dee6f1;border-radius:14px;padding:16px 17px;min-width:0}
+.tf-tim-annual-panel-title{display:flex;justify-content:space-between;align-items:center;gap:14px;padding-bottom:12px}
+.tf-tim-annual-panel-title small{font-size:10px;color:#003bd4;letter-spacing:.12em;font-weight:900}
+.tf-tim-annual-panel-title h3{font-weight:900;font-size:16px;letter-spacing:-.4px;margin:5px 0 0}
+.tf-tim-annual-chart{height:320px;width:100%;min-width:0}
+.tf-tim-annual-month-source{display:flex;flex-wrap:wrap;gap:7px;margin-top:7px}
+.tf-tim-annual-month-source span{font-size:10px;color:#536785;background:#f3f6fb;padding:7px 9px;border-radius:999px}
+.tf-tim-annual-scroll{max-width:100%;max-height:680px;overflow:auto;border:1px solid #e8edf6;border-radius:10px}
+.tf-tim-annual-table{border-collapse:separate;border-spacing:0;width:100%;font-size:12px;white-space:nowrap;text-align:right}
+.tf-tim-annual-table th,.tf-tim-annual-table td{padding:11px 13px;border-bottom:1px solid #edf1f6}
+.tf-tim-annual-table thead th{position:sticky;top:0;background:#f4f7fb;color:#637a9a;font-size:10px;z-index:2;text-transform:uppercase}
+.tf-tim-annual-table th:first-child{text-align:left;position:sticky;left:0;background:white;z-index:1}
+.tf-tim-annual-table thead th:first-child{background:#f4f7fb;z-index:3}
+.tf-tim-annual-table td b{color:#002198}
+.tf-tim-annual-table tbody tr:hover{background:#f7faff}
+.tf-tim-annual-table tbody tr.total th,.tf-tim-annual-table tbody tr.total td{background:#ecf2fb;color:#002198;font-weight:900}
+.tf-tim-annual-table.heat td{padding:10px 12px;font-size:11px}
+.tf-tim-annual-table.heat td.positive{background:#edf8f1;color:#187a46}
+.tf-tim-annual-table.heat td.negative{background:#fff0f0;color:#ba334a}
+.tf-tim-annual-disclaimer{font-size:11px;color:#71809a;margin:0 4px 8px}
+@media(max-width:1100px){.tf-tim-annual-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){.tf-tim-annual-cards{grid-template-columns:1fr}.tf-tim-annual-source{flex-wrap:wrap}.tf-tim-annual-source span{flex-basis:100%}.tf-tim-annual-trend{flex-wrap:wrap}.tf-tim-annual-trend span{margin-left:0}.tf-tim-annual-filterbar label{flex:1;min-width:130px}}

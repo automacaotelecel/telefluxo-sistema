@@ -1,4 +1,6 @@
 import NovemberComparison from '../NovemberComparison';
+import TimAnnualCompact from './TimAnnualCompact';
+import type { AnnualResult } from './TimAnnualCompact';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Activity, ArrowLeft, ArrowRight, BarChart3, Building2, CalendarDays, ChevronLeft, ChevronRight, CircleAlert, Download, LayoutDashboard, LogOut, Menu, MapPin, Package, RefreshCw, Search, ShoppingBag, Signal, Smartphone, TrendingUp, Users, X } from 'lucide-react';
@@ -42,17 +44,26 @@ function ErrorBox({text,retry}:{text:string;retry:()=>void}){return <div classNa
 function Loading(){return <div className="tf-tim-loading"><RefreshCw className="tf-tim-spin" size={20}/> Consultando base TIM...</div>;}
 function Select({title,value,options,onChange,all='Todos'}:{title:string;value:string;options:string[];onChange:(v:string)=>void;all?:string}){return <label className="tf-tim-field"><span>{title}</span><select value={value} onChange={e=>onChange(e.target.value)}><option value="">{all}</option>{options.map(x=><option key={x} value={x}>{title==='Filial'?storeName(x):label(x)}</option>)}</select></label>;}
 function FiltersBar({kind,meta,filters,onChange,showDate,month,setMonth,custom,setCustom,from,setFrom,to,setTo,annual=false,year,setYear,yearA,setYearA}:{kind:Kind;meta:Metadata;filters:Filters;onChange:(f:Filters)=>void;showDate:boolean;month:string;setMonth:(v:string)=>void;custom:boolean;setCustom:(v:boolean)=>void;from:string;setFrom:(v:string)=>void;to:string;setTo:(v:string)=>void;annual?:boolean;year:string;setYear:(v:string)=>void;yearA:string;setYearA:(v:string)=>void}){
- const d=meta.datasets[kind],opts=d.options; const change=(key:keyof Filters,val:string|boolean)=>onChange({...filters,[key]:val});const years=Array.from(new Set([year,yearA,...d.periods.map(x=>x.month.slice(0,4))])).filter(Boolean).sort().reverse();
- return <div className="tf-tim-filters"><div className="tf-tim-filter-main">
- {annual?<><label className="tf-tim-field"><span>Ano atual</span><select value={year} onChange={e=>setYear(e.target.value)}>{years.map(y=><option key={y}>{y}</option>)}</select></label><label className="tf-tim-field"><span>Ano de comparação</span><select value={yearA} onChange={e=>setYearA(e.target.value)}>{Array.from(new Set([...years,String(Number(year)-1)])).sort().reverse().map(y=><option key={y}>{y}</option>)}</select></label></>:showDate&&<><label className="tf-tim-field"><span>Competência</span><select value={custom?'custom':month} onChange={e=>{if(e.target.value==='custom')setCustom(true);else{setCustom(false);setMonth(e.target.value);}}}>{Array.from(new Set([month,...d.periods.map(p=>p.month)])).filter(Boolean).map(m=><option key={m} value={m}>{monthName(m)}</option>)}<option value="custom">Personalizado</option></select></label>{custom&&<><label className="tf-tim-field"><span>De</span><input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label className="tf-tim-field"><span>Até</span><input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></>}</>}
- <Select title="Filial" value={filters.store} options={d.stores} onChange={v=>change('store',v)} all="Todas as filiais"/>
- <Select title="Área" value={filters.area} options={opts.area||[]} onChange={v=>change('area',v)}/>
- <Select title="Categoria" value={filters.category} options={opts.category||[]} onChange={v=>change('category',v)}/>
- {kind==='sales'&&<Select title="Coordenador" value={filters.coordinator} options={opts.coordinator||[]} onChange={v=>change('coordinator',v)}/>}
- {kind==='services'&&<Select title="Status ativação" value={filters.status} options={opts.status||[]} onChange={v=>change('status',v)}/>}
- {kind==='stock'&&<><Select title="Fabricante" value={filters.brand} options={opts.brand||[]} onChange={v=>change('brand',v)}/><label className="tf-tim-field"><span>Tempo em estoque</span><select value={filters.stockAge} onChange={e=>change('stockAge',e.target.value)}><option value="">Todos</option><option value="lte90">Até 90 dias</option><option value="91to120">Até 120 dias</option><option value="121to360">Até 360 dias</option><option value="gt360">Acima de 360 dias</option></select></label></>}
- {kind!=='stock'&&<Select title="Vendedor (vendas e serviços)" value={filters.seller} options={opts.seller||[]} onChange={v=>change('seller',v)}/>}
- </div><div className="tf-tim-filter-bottom"><label className="tf-tim-search"><Search size={16}/><input value={filters.search} onChange={e=>change('search',e.target.value)} placeholder={kind==='stock'?'Buscar produto, código, filial...':'Buscar vendedor, produto, filial...'}/></label><label className="tf-tim-check"><input type="checkbox" checked={kind==='stock'?filters.available:filters.liquid} onChange={e=>change(kind==='stock'?'available':'liquid',e.target.checked)}/>{kind==='stock'?'Somente novos disponíveis':'Somente lojas líquidas (OK)'}</label><button className="tf-tim-link" onClick={()=>onChange({...baseFilter})}>Limpar filtros</button></div></div>;
+ const d=meta.datasets[kind],opts=d.options;
+ const change=(key:keyof Filters,val:string|boolean)=>onChange({...filters,[key]:val});
+ const years=Array.from(new Set([year,yearA,...d.periods.map(x=>x.month.slice(0,4))])).filter(Boolean).sort().reverse();
+ if(annual)return <div className="tf-tim-filters"><div className="tf-tim-filter-main">
+   <label className="tf-tim-field"><span>Ano</span><select value={year} onChange={e=>setYear(e.target.value)}>{years.map(y=><option key={y}>{y}</option>)}</select></label>
+   <label className="tf-tim-field"><span>Ano de comparação</span><select value={yearA} onChange={e=>setYearA(e.target.value)}>{Array.from(new Set([...years,String(Number(year)-1)])).sort().reverse().map(y=><option key={y}>{y}</option>)}</select></label>
+ </div></div>;
+ return <div className="tf-tim-filters">
+   <div className="tf-tim-filter-main">
+     {showDate&&<><label className="tf-tim-field"><span>Competência</span><select value={custom?'custom':month} onChange={e=>{if(e.target.value==='custom')setCustom(true);else{setCustom(false);setMonth(e.target.value);}}}>{Array.from(new Set([month,...d.periods.map(p=>p.month)])).filter(Boolean).map(m=><option key={m} value={m}>{monthName(m)}</option>)}<option value="custom">Personalizado</option></select></label>{custom&&<><label className="tf-tim-field"><span>De</span><input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label className="tf-tim-field"><span>Até</span><input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></>}</>}
+     <Select title="Filial" value={filters.store} options={d.stores} onChange={v=>change('store',v)} all="Todas as filiais"/>
+     <Select title="Área" value={filters.area} options={opts.area||[]} onChange={v=>change('area',v)}/>
+     <Select title="Categoria" value={filters.category} options={opts.category||[]} onChange={v=>change('category',v)}/>
+     {kind==='sales'&&<Select title="Coordenador" value={filters.coordinator} options={opts.coordinator||[]} onChange={v=>change('coordinator',v)}/>} 
+     {kind==='services'&&<Select title="Status ativação" value={filters.status} options={opts.status||[]} onChange={v=>change('status',v)}/>} 
+     {kind==='stock'&&<><Select title="Fabricante" value={filters.brand} options={opts.brand||[]} onChange={v=>change('brand',v)}/><label className="tf-tim-field"><span>Tempo em estoque</span><select value={filters.stockAge} onChange={e=>change('stockAge',e.target.value)}><option value="">Todos</option><option value="lte90">Até 90 dias</option><option value="91to120">Até 120 dias</option><option value="121to360">Até 360 dias</option><option value="gt360">Acima de 360 dias</option></select></label></>}
+     {kind!=='stock'&&<Select title="Vendedor (vendas e serviços)" value={filters.seller} options={opts.seller||[]} onChange={v=>change('seller',v)}/>} 
+   </div>
+   <div className="tf-tim-filter-bottom"><label className="tf-tim-search"><Search size={16}/><input value={filters.search} onChange={e=>change('search',e.target.value)} placeholder={kind==='stock'?'Buscar produto, código, filial...':'Buscar vendedor, produto, filial...'}/></label><label className="tf-tim-check"><input type="checkbox" checked={kind==='stock'?filters.available:filters.liquid} onChange={e=>change(kind==='stock'?'available':'liquid',e.target.checked)}/>{kind==='stock'?'Somente novos disponíveis':'Somente lojas líquidas (OK)'}</label><button className="tf-tim-link" onClick={()=>onChange({...baseFilter})}>Limpar filtros</button></div>
+ </div>;
 }
 function Coverage({periods,from,to}:{periods:Period[];from:string;to:string}){
  const matched=periods.filter(p=>p.last>=from&&p.first<=to);if(!matched.length)return <div className="tf-tim-notice"><CircleAlert size={15}/> Sem histórico no período.</div>;
@@ -293,7 +304,31 @@ function Overview({meta,month,refresh,onView,filters,onFilter}:{meta:Metadata;mo
  const inventoryFilters={...baseFilter,store:filters.store,area:filters.area,category:stockCategory,brand:stockBrand,stockAge,available:filters.available};
  const s=useReport('sales',buildQuery('sales',salesFilters,f,end),!!month,refresh);
  const day=useReport('sales',summaryQuery(salesFilters,today,today),!!month,refresh);
- const annual=useReport('sales',summaryQuery(salesFilters,month?`${month.slice(0,4)}-01-01`:'',end),!!month&&!s.loading&&!s.error,refresh);
+ const annualYear=month.slice(0,4);
+ const [annualState,setAnnualState]=useState<{year:string;data:AnnualResult|null;error:string}>({year:'',data:null,error:''});
+ useEffect(()=>{
+   if(!annualYear)return;
+   const ac=new AbortController();
+   // Annual KPIs are supplemental; let the daily/monthly cards render first.
+   const timer=window.setTimeout(()=>{
+     timGet<AnnualResult>(`annual/summary?year=${annualYear}&previous=${Number(annualYear)-1}`,ac.signal)
+       .then(data=>setAnnualState({year:annualYear,data,error:''}))
+       .catch(err=>{if(!ac.signal.aborted)setAnnualState({year:annualYear,data:null,error:errorText(err)});});
+   },300);
+   return ()=>{window.clearTimeout(timer);ac.abort();};
+ },[annualYear,refresh]);
+ const annualData=annualState.year===annualYear?annualState.data?.current:null;
+ const annualScopeCompatible=!(filters.seller||filters.category||filters.coordinator||filters.liquid||filters.search);
+ const annualMonths=(annualData?.months||[]).filter(x=>x.month<=month).sort((a,b)=>a.month.localeCompare(b.month));
+ const annualLast=annualMonths[annualMonths.length-1];
+ const annualRows=annualScopeCompatible?(annualData?.rows||[]).filter(r=>r.month<=month&&(!filters.store||r.store===filters.store)&&(!filters.area||r.area===filters.area)):[];
+ const annualCurrentRevenue=annualData&&annualScopeCompatible?annualRows.reduce((sum,r)=>sum+r.revenue,0):null;
+ const annualCurrentPlus=annualData&&annualScopeCompatible?annualRows.reduce((sum,r)=>sum+r.total,0):null;
+ const annualMonthsComplete=annualMonths.length>0&&annualMonths.every((m,i)=>m.month===`${annualYear}-${String(i+1).padStart(2,'0')}`);
+ const annualElapsed=annualLast?Math.floor((Date.parse(annualLast.last_date+'T00:00:00Z')-Date.UTC(Number(annualYear),0,1))/86400000)+1:0;
+ const annualDays=Math.round((Date.UTC(Number(annualYear)+1,0,1)-Date.UTC(Number(annualYear),0,1))/86400000);
+ const annualProjection=annualMonthsComplete&&annualElapsed>0&&annualCurrentRevenue!=null?annualCurrentRevenue*annualDays/annualElapsed:null;
+ const annualPlus=annualMonthsComplete&&annualElapsed>0&&annualCurrentPlus!=null?annualCurrentPlus*annualDays/annualElapsed:null;
  const assignment=useReport('sales',buildQuery('sales',{...baseFilter,coordinator:filters.coordinator,store:filters.store},f,t),!!month&&!!filters.coordinator,refresh);
  const scoped=!!filters.coordinator;
  const scopeReady=!scoped||(!assignment.loading&&!assignment.error&&!!assignment.data);
@@ -302,12 +337,11 @@ function Overview({meta,month,refresh,onView,filters,onFilter}:{meta:Metadata;mo
  const v=useHomeScopedReport('services',buildQuery('services',serviceFilters,f,t),effectiveScope,!!month&&scopeReady,refresh);
  const e=useHomeScopedReport('stock',buildQuery('stock',inventoryFilters,'',''),effectiveScope,scopeReady,refresh);
  const ss=!s.loading&&!s.error?s.data?.summary:undefined,sv=v.data?.summary,st=e.data?.summary;
- const errors=[s.error,day.error,annual.error,scoped?assignment.error:'',v.error,e.error].filter(Boolean);
+ const errors=[s.error,day.error,annualState.error,scoped?assignment.error:'',v.error,e.error].filter(Boolean);
  const opt=(key:string,kinds:Kind[])=>Array.from(new Set(kinds.flatMap(k=>meta.datasets[k].options[key]||[]))).sort((a,b)=>a.localeCompare(b,'pt-BR'));
  const change=(key:keyof Filters,val:string|boolean)=>onFilter({...filters,[key]:val});
  const projection=ss?monthlyTrend(s.data,month):null;
  const projectionPlus=monthlyTrend(s.data,month,false,'revenue_plus_burst');
- const annualProjection=annualTrend(annual.data,month),annualPlus=annualTrend(annual.data,month,'revenue_plus_burst');
  const todayCovered=meta.datasets.sales.periods.some(p=>p.month===currentMonth&&p.last>=today);
  const dayValue=day.data&&todayCovered?day.data.summary.revenue:null;
  const cutoff=ss?s.data?.periods.find(p=>p.month===month)?.last:undefined;
@@ -351,10 +385,10 @@ function Overview({meta,month,refresh,onView,filters,onFilter}:{meta:Metadata;mo
     <section className="tf-tim-overview-card tim-executive-card"><div><span>Vendas do dia</span><ShoppingBag size={21}/></div><strong>{money(dayValue)}</strong><p>{dateBR(today)} · {todayCovered?'realizado hoje':'Sem carga de hoje'}</p></section>
     <section className="tf-tim-overview-card tim-executive-card"><div><span>Faturamento do mês</span><ShoppingBag size={21}/></div><strong>{money(ss?.revenue)}</strong><p>Faturamento gerencial</p><BurstLine label="Vendas + Burst" value={ss?.revenue_plus_burst} status={s.data?.burstStatus}/></section>
     <section className="tf-tim-overview-card tim-executive-card"><div><span>Tendência mês</span><BarChart3 size={21}/></div><strong>{money(projection)}</strong><p>{cutoff?`Posição ${dateBR(cutoff)}`:'—'}</p><BurstLine label="Tendência + Burst" value={projectionPlus} status={s.data?.burstStatus}/></section>
-    <section className="tf-tim-overview-card tim-executive-card"><div><span>Tendência ano</span><Activity size={21}/></div><strong>{money(annualProjection)}</strong><p>{annualProjection==null?'Histórico anual insuficiente':`Realizado: ${money(annual.data?.summary.revenue)}`}</p><BurstLine label="Tendência + Burst" value={annualPlus} status={annual.data?.burstStatus}/></section>
+    <section className="tf-tim-overview-card tim-executive-card"><div><span>Tendência ano</span><Activity size={21}/></div><strong>{money(annualProjection)}</strong><p>{annualProjection==null?'Histórico anual insuficiente':`Realizado: ${money(annualCurrentRevenue)}`}</p><BurstLine label="Tendência + Burst" value={annualPlus} status={annualData?'loaded':'missing'}/></section>
     <section className="tf-tim-overview-card tim-executive-card tim-executive-operations"><div><span>Operação comercial</span><Signal size={21}/></div><div className="tim-mini-grid"><button type="button" disabled={scoped&&(!scopeReady||scopeNames.length!==1)} onClick={()=>onView('services',{...serviceFilters,store:scoped?scopeNames[0]:serviceFilters.store})}><span>Serviços</span><b>{count(sv?.records)}</b></button><button type="button" disabled={scoped&&(!scopeReady||scopeNames.length!==1)} onClick={()=>onView('stock',{...inventoryFilters,store:scoped?scopeNames[0]:inventoryFilters.store})}><span>Estoque</span><b>{count(st?.quantity)}</b></button><div><span>Liberados</span><b>{count(sv?.released)}</b></div><div><span>Disponíveis</span><b>{count(st?.available_quantity)}</b></div></div></section>
    </div>
-   {(s.loading||day.loading||annual.loading||v.loading||e.loading||(scoped&&assignment.loading))&&<div className="tf-tim-inline-loading" role="status"><RefreshCw size={14} className="tf-tim-spin"/> Atualizando indicadores</div>}
+   {(s.loading||day.loading||v.loading||e.loading||(scoped&&assignment.loading))&&<div className="tf-tim-inline-loading" role="status"><RefreshCw size={14} className="tf-tim-spin"/> Atualizando indicadores</div>}
    {ss&&s.data&&<>
      <ChartPanel kind="sales" rows={s.data.groups.daily||[]} title="Faturamento diário" sub={monthName(month)} wide/>
      <div className="tf-tim-home-insights"><OperationalIndicators r={s.data}/><CategoryBars rows={s.data.groups.categories||[]}/><Mix kind="sales" rows={s.data.groups.areas||[]} title="Participação por área" share/></div>
@@ -375,14 +409,14 @@ export default function TimWorkspace({user,onBack,onLogout}:{user:any;onBack:()=
  const dateFrom=view==='annual'?`${year}-01-01`:custom?from:month?`${month}-01`:'',dateTo=view==='annual'?`${year}-12-31`:custom?to:month?monthEnd(month):'';
  const invalid=kind!=='stock'&&(!dateFrom||!dateTo||dateFrom>dateTo);
  const query=buildQuery(kind,filters,dateFrom,dateTo,page),previousQuery=buildQuery('sales',filters,`${yearA}-01-01`,`${yearA}-12-31`);
- const report=useReport(kind,query,!!meta&&view!=='home'&&!invalid,refresh),previous=useReport('sales',previousQuery,!!meta&&view==='annual',refresh);
+ const report=useReport(kind,query,!!meta&&view!=='home'&&view!=='annual'&&!invalid,refresh),previous=useReport('sales',previousQuery,false,refresh);
  const title=TITLES[view];
  const onFilter=(f:Filters)=>{setFilters(f);setPage(1);};const changeMonth=(v:string)=>{setMonth(v);setPage(1);if(v){setFrom(`${v}-01`);setTo(monthEnd(v));}};
  return <div className="tf-tim-root"><aside className={`tf-tim-sidebar ${collapsed?'collapsed':''} ${mobile?'mobile-open':''}`}><div className="tf-tim-brand"><div className="tf-tim-brand-mark"><span>TIM</span><i/><i/><i/></div>{!collapsed&&<div><strong>TELE<span>FLUXO</span></strong><small>OPERAÇÃO TIM</small></div>}<button className="tf-tim-collapse" aria-label={collapsed?"Expandir menu":"Recolher menu"} onClick={()=>setCollapsed(!collapsed)}>{collapsed?<ChevronRight size={17}/>:<ChevronLeft size={17}/>}</button><button className="tf-tim-mobile-close" aria-label="Fechar menu" onClick={()=>setMobile(false)}><X size={20}/></button></div><div className="tf-tim-nav-label">GESTÃO COMERCIAL</div><nav>{MENU.map(m=><button key={m.id} className={view===m.id?'active':''} aria-current={view===m.id?'page':undefined} onClick={()=>go(m.id)} title={m.name}><m.icon size={19}/>{!collapsed&&<span>{m.name}</span>}{!collapsed&&view===m.id&&<ChevronRight size={15}/>}</button>)}</nav><div className="tf-tim-side-bottom">{canReturnToMain(user)&&<button className="tf-tim-back" onClick={onBack} title="Voltar ao TeleFluxo"><ArrowLeft size={18}/>{!collapsed&&<span>Voltar ao TeleFluxo</span>}</button>}<div className="tf-tim-profile"><div className="tf-tim-avatar">{String(user?.name||'T').slice(0,1).toUpperCase()}</div>{!collapsed&&<div><strong>{String(user?.name||'Usuário')}</strong><small>{String(user?.role||'')}</small></div>}<button title="Sair" onClick={onLogout}><LogOut size={17}/></button></div></div></aside>{mobile&&<button className="tf-tim-overlay" aria-label="Fechar navegação" onClick={()=>setMobile(false)}/>}
  <main className="tf-tim-main"><header className="tf-tim-top"><div><button className="tf-tim-hamburger" onClick={()=>{if(window.matchMedia('(max-width: 900px)').matches){setCollapsed(false);setMobile(true);}else setCollapsed(x=>!x);}} aria-label={collapsed?'Expandir menu':'Alternar menu'} title={collapsed?'Expandir menu':'Recolher menu'}>{collapsed?<Menu size={19}/>:<ChevronLeft size={19}/>}</button><span className="tf-tim-breadcrumb">GRUPO TELECEL <ChevronRight size={12}/> <b>TIM</b></span></div><div><span className="tf-tim-sync-stamp"><i className={meta?.updated_at?'synced':''}/>{meta?.updated_at?`Vendas atualizadas em ${new Date(meta.updated_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })} (Brasília)`:'Aguardando primeira carga'}</span><button className="tf-tim-secondary" onClick={()=>setRefresh(x=>x+1)}><RefreshCw size={15}/> Atualizar</button></div></header><div className={`tf-tim-content tim-view-${view}`}><div className="tf-tim-pagehead"><div><div className="tf-tim-section-label"><BarChart3 size={15}/> BUSINESS INTELLIGENCE / TIM</div><h1>{view==='home'?`Olá, ${String(user?.name||'').trim().split(/\s+/)[0]||'bem-vindo'}.`:title}</h1></div>{view==='home'&&meta&&<label className="tf-tim-field tf-tim-home-month"><span>Competência</span><select value={month} onChange={e=>changeMonth(e.target.value)}>{Array.from(new Set([month,...meta.datasets.sales.periods.map(p=>p.month),...meta.datasets.services.periods.map(p=>p.month)])).filter(Boolean).map(m=><option key={m} value={m}>{monthName(m)}</option>)}</select></label>}</div>
  {metaError?<ErrorBox text={metaError} retry={()=>setRefresh(x=>x+1)}/>:!meta?<Loading/>:!meta.updated_at?<Empty text="Nenhuma carga TIM publicada ainda."/>:view==='home'?<Overview meta={meta} month={month} refresh={refresh} onView={go} filters={filters} onFilter={onFilter}/>:<>
  <FiltersBar kind={kind} meta={meta} filters={filters} onChange={onFilter} showDate={view!=='stock'} month={month} setMonth={changeMonth} custom={custom} setCustom={v=>{setCustom(v);setPage(1);}} from={from} setFrom={v=>{setFrom(v);setPage(1);}} to={to} setTo={v=>{setTo(v);setPage(1);}} annual={view==='annual'} year={year} setYear={v=>{setYear(v);setPage(1);}} yearA={yearA} setYearA={setYearA}/>
- {invalid?<div className="tf-tim-notice">Selecione um período válido.</div>:report.error||view==='annual'&&previous.error?<ErrorBox text={report.error||previous.error} retry={()=>setRefresh(x=>x+1)}/>:<>
+ {view==='annual'?<TimAnnualCompact year={year} previous={yearA} refresh={refresh}/>:invalid?<div className="tf-tim-notice">Selecione um período válido.</div>:report.error||view==='annual'&&previous.error?<ErrorBox text={report.error||previous.error} retry={()=>setRefresh(x=>x+1)}/>:<>
  {report.loading||view==='annual'&&previous.loading?<Loading/>:null}
  <div className="tf-tim-results" style={{display:report.loading||view==='annual'&&previous.loading?'none':undefined}}>{report.data&&report.data.kind===kind&&<>{kind!=='stock'?<Coverage periods={report.data.periods} from={dateFrom} to={dateTo}/>:<div className="tf-tim-coverage"><span><i/> Estoque sincronizado em: <b>{meta.stock_updated_at?new Date(meta.stock_updated_at).toLocaleString('pt-BR'):'—'}</b></span></div>}<ReactReport key={view} view={view} data={report.data} previous={previous.data} month={month} custom={custom} year={year} yearA={yearA} query={query} setPage={setPage} stockStore={filters.store} onStockStore={store=>onFilter({...filters,store})} stockStores={meta.datasets.stock.stores}/></>}</div></>}
  </>}

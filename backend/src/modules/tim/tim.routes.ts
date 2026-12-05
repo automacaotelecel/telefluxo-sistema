@@ -10,6 +10,7 @@ import { timReadCache } from '../performance/readCache';
 import { readMetasToken, verifyMetasToken } from '../metas/metas.session';
 import { KINDS, SCHEMA, METRICS, PRIMARY, table, fields, validatedRows, partitions, accessScope, scopeWhere, validDate, BURST_SCHEMA, validateBurst, normalize } from './tim.core';
 import type { Kind, Scope, Scalar, Row, BurstRow } from './tim.core';
+import { TIM_ANNUAL_SCHEMA, validateAnnualPayload, readAnnualYear } from './tim.annual';
 
 type DB=Awaited<ReturnType<typeof open>>;
 type Params={prisma:PrismaClient;dbPath:string};
@@ -78,7 +79,7 @@ export function createTimRoutes({prisma,dbPath}:Params){
   // Open lazily, so enabling TIM doesn't block Samsung startup if the disk is offline.
   let initialized:Promise<void>|null=null;
   const ensure=()=> {
-    if(!initialized) initialized=(async()=>{fs.mkdirSync(path.dirname(dbPath),{recursive:true});const db=await open({filename:dbPath,driver:sqlite3.Database});try{await db.exec('PRAGMA busy_timeout=30000; PRAGMA journal_mode=WAL;');await db.exec(SCHEMA);await db.exec(BURST_SCHEMA);}finally{await db.close();}})().catch(e=>{initialized=null;throw e;});
+    if(!initialized) initialized=(async()=>{fs.mkdirSync(path.dirname(dbPath),{recursive:true});const db=await open({filename:dbPath,driver:sqlite3.Database});try{await db.exec('PRAGMA busy_timeout=30000; PRAGMA journal_mode=WAL;');await db.exec(SCHEMA);await db.exec(BURST_SCHEMA);await db.exec(TIM_ANNUAL_SCHEMA);}finally{await db.close();}})().catch(e=>{initialized=null;throw e;});
     return initialized;
   };
   async function connect(){await ensure();const db=await open({filename:dbPath,driver:sqlite3.Database});await db.exec('PRAGMA busy_timeout=30000;');return db;}
@@ -152,7 +153,63 @@ export function createTimRoutes({prisma,dbPath}:Params){
     }catch(err){if(begun&&db)await db.exec('ROLLBACK').catch(()=>undefined);console.error('[TIM] sync',errorMessage(err));return res.status(errorMessage(err).includes('cobre menos dias')?409:500).json({error:errorMessage(err).includes('cobre menos dias')?errorMessage(err):'Falha de sincronização. Nenhum dado TIM foi substituído.'});}
     finally{if(db)await db.close().catch(()=>undefined);}
   });
+
+  // HISTÓRICO ANUAL TIM: carga compactada, sem dados individuais ou impacto nas rotas operacionais.
+  router.post('/annual/sync',async(req,res)=>{
+    const expected=String(process.env.TIM_SYNC_TOKEN||'');
+    if(expected.length<32)return res.status(503).json({error:'TIM_SYNC_TOKEN não configurado no servidor.'});
+    if(!secureEq(expected,bearer(req)))return res.status(401).json({error:'Chave TIM inválida.'});
+    let payload:ReturnType<typeof validateAnnualPayload>;
+    try{
+      const timeParts=new Intl.DateTimeFormat('en-US',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit'}).formatToParts(new Date());
+      const currentMonth=`${timeParts.find(p=>p.type==='year')?.value}-${timeParts.find(p=>p.type==='month')?.value}`;
+      payload=validateAnnualPayload(req.body,currentMonth);
+    }catch(err){return res.status(400).json({error:errorMessage(err)});}
+    let db:DB|undefined;let begun=false;
+    try{
+      db=await connect();await db.exec('BEGIN IMMEDIATE');begun=true;
+      const existing=await db.all<{month:string;digest:string}[]>(`SELECT month,digest FROM tim_annual_months WHERE month IN (${payload.months.map(()=>'?').join(',')})`,...payload.months);
+      if(existing.length===payload.months.length&&existing.every(r=>r.digest===payload.digest)){
+        await db.exec('COMMIT');begun=false;
+        return res.json({ok:true,replayed:true,year:payload.year,months:payload.months,groups:payload.rows.length});
+      }
+      const statement=await db.prepare('INSERT INTO tim_annual_summary(month,store,area,region,order_type,source,cents,records) VALUES(?,?,?,?,?,?,?,?)');
+      try{
+        for(const month of payload.months)await db.run('DELETE FROM tim_annual_summary WHERE month=?',month);
+        for(const row of payload.rows)await statement.run(row.month,row.store,row.area,row.region,row.order_type,row.source,row.cents,row.records);
+        const now=new Date().toISOString();
+        for(const month of payload.months)await db.run(`INSERT INTO tim_annual_months(month,imported_at,digest) VALUES(?,?,?) ON CONFLICT(month) DO UPDATE SET imported_at=excluded.imported_at,digest=excluded.digest`,month,now,payload.digest);
+      }finally{await statement.finalize();}
+      await db.exec('COMMIT');begun=false;timReadCache.invalidate();
+      const revenueCents=payload.rows.filter(r=>r.source==='sales').reduce((sum,r)=>sum+r.cents,0);
+      const burstCents=payload.rows.filter(r=>r.source==='burst').reduce((sum,r)=>sum+r.cents,0);
+      return res.json({ok:true,replayed:false,year:payload.year,months:payload.months,groups:payload.rows.length,revenue:revenueCents/100,burst:burstCents/100,total:(revenueCents+burstCents)/100});
+    }catch(err){
+      if(begun&&db)await db.exec('ROLLBACK').catch(()=>undefined);
+      console.error('[TIM] annual/sync',errorMessage(err));
+      return res.status(500).json({error:'Falha ao importar histórico TIM; nenhum dado foi substituído.'});
+    }finally{if(db)await db.close().catch(()=>undefined);}
+  });
   router.use(readAuth);
+  router.get('/annual/summary',async(req,res)=>{
+    const year=Number(q(req,'year')||'2026'), previous=Number(q(req,'previous')||String(year-1));
+    if(!Number.isInteger(year)||year<2024||year>2100||!Number.isInteger(previous)||previous<2024||previous>2100||year===previous)return res.status(400).json({error:'Anos inválidos.'});
+    const scope:Scope=res.locals.timScope;
+    const key=JSON.stringify(['tim-annual',res.locals.timUserId,scope.network,[...scope.stores].sort(),year,previous]);
+    try{
+      const result=await timReadCache.load(key,async()=>{
+        let db:DB|undefined;
+        try{
+          db=await connect();await db.exec('BEGIN');
+          const [current,prior]=await Promise.all([readAnnualYear(db as any,scope,year),readAnnualYear(db as any,scope,previous)]);
+          await db.exec('COMMIT');
+          return {current,previous:prior};
+        }finally{if(db)await db.close().catch(()=>undefined);}
+      });
+      return res.json(result);
+    }catch(err){console.error('[TIM] annual/summary',errorMessage(err));return res.status(500).json({error:'Não foi possível carregar o resumo anual TIM.'});}
+  });
+
   router.get('/metadata',async(_req,res)=>{
     try{
       const scope:Scope=res.locals.timScope;
