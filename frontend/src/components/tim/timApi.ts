@@ -1,5 +1,5 @@
 export type Kind = 'sales' | 'services' | 'stock';
-export type View = 'home' | 'sales' | 'annual' | 'services' | 'stock';
+export type View = 'home' | 'sales' | 'annual' | 'services' | 'stock' | 'users';
 export type Metric = Record<string, number | null>;
 export type Group = { name: string; store?: string; month?: string; code?: string; [key:string]: string|number|null|undefined };
 export type Period = { month: string; first: string; last: string; records: number };
@@ -9,8 +9,9 @@ export type Row = Record<string,string|number|null>;
 export type Report = {kind:Kind;summary:Metric;groups:Record<string,Group[]>;periods:Period[];rows:Row[];total:number;page:number;size:number;revision:string;burstStatus?:'loaded'|'partial'|'missing'|'unsupported'};
 export const API=(import.meta.env.VITE_API_URL || (['localhost','127.0.0.1'].includes(window.location.hostname)?'http://localhost:3000':'https://telefluxo-aplicacao.onrender.com')).replace(/\/$/,'');
 export async function timGet<T>(route:string, signal?:AbortSignal):Promise<T>{
-  const token=sessionStorage.getItem('telefluxo_metas_token');
-  if(!token)throw new Error('Sessão segura indisponível. Saia e entre novamente. O servidor precisa de METAS_SESSION_SECRET configurado.');
+  const timStandalone=window.location.pathname.endsWith('/tim.html');
+  const token=timStandalone?sessionStorage.getItem('tim_portal_token'):sessionStorage.getItem('telefluxo_metas_token');
+  if(!token)throw new Error(timStandalone?'Sessão TIM indisponível. Entre novamente no acesso TIM.':'Sessão segura indisponível. Saia e entre novamente. O servidor precisa de METAS_SESSION_SECRET configurado.');
   const r=await fetch(`${API}/api/tim/${route}`,{headers:{Authorization:`Bearer ${token}`},cache:'no-store',signal});
   const data=await r.json().catch(()=>null);
   if(!r.ok)throw new Error(data?.error || `Falha na API TIM (HTTP ${r.status}).`);
@@ -21,7 +22,7 @@ export function canOpenTim(u:any){
   const role=norm(u?.role),op=norm(u?.operation),scoped=/LOJA|VENDEDOR|OPERADOR|COLABORADOR/.test(role);
   return op==='TIM'||(!scoped&&(['CEO','DIRETOR','DIRETORIA','SOCIO','MASTER'].includes(role)||((u?.isAdmin===true||Number(u?.isAdmin)===1||['ADM','ADMIN','GESTOR'].includes(role))&&['TIM','GERAL','GESTAO',''].includes(op))));
 }
-export function canReturnToMain(_u:any){return true;}
+export function canReturnToMain(u:any){return u?.authSource!=='TIM_LOCAL';}
 export const n=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?v:0;
 export const money=(v:unknown)=>v==null?'—':n(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 export const count=(v:unknown)=>v==null?'—':n(v).toLocaleString('pt-BR',{maximumFractionDigits:1});

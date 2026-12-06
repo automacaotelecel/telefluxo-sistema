@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite'
+import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
@@ -46,6 +47,13 @@ export default defineConfig({
   ],
 
   build: {
+    // Segundo entrypoint isolado. index.html (Samsung) permanece exatamente o mesmo.
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        tim: fileURLToPath(new URL('./tim.html', import.meta.url)),
+      },
+    },
     sourcemap: false,
     chunkSizeWarningLimit: 2000,
   },

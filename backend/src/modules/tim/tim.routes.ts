@@ -13,6 +13,7 @@ import type { Kind, Scope, Scalar, Row, BurstRow } from './tim.core';
 import { TIM_ANNUAL_SCHEMA, validateAnnualPayload, readAnnualYear } from './tim.annual';
 import { TIM_ANNUAL_DETAILS_SCHEMA, validateDetails, queryTimDetails } from './tim.annual.details';
 import { stockSuggestions } from './tim.stock.recommendations';
+import { timUsersModule, TIM_USERS_SCHEMA } from './tim.users';
 
 type DB=Awaited<ReturnType<typeof open>>;
 type Params={prisma:PrismaClient;dbPath:string};
@@ -81,14 +82,25 @@ export function createTimRoutes({prisma,dbPath}:Params){
   // Open lazily, so enabling TIM doesn't block Samsung startup if the disk is offline.
   let initialized:Promise<void>|null=null;
   const ensure=()=> {
-    if(!initialized) initialized=(async()=>{fs.mkdirSync(path.dirname(dbPath),{recursive:true});const db=await open({filename:dbPath,driver:sqlite3.Database});try{await db.exec('PRAGMA busy_timeout=30000; PRAGMA journal_mode=WAL;');await db.exec(SCHEMA);await db.exec(BURST_SCHEMA);await db.exec(TIM_ANNUAL_SCHEMA);await db.exec(TIM_ANNUAL_DETAILS_SCHEMA);}finally{await db.close();}})().catch(e=>{initialized=null;throw e;});
+    if(!initialized) initialized=(async()=>{fs.mkdirSync(path.dirname(dbPath),{recursive:true});const db=await open({filename:dbPath,driver:sqlite3.Database});try{await db.exec('PRAGMA busy_timeout=30000; PRAGMA journal_mode=WAL;');await db.exec(SCHEMA);await db.exec(BURST_SCHEMA);await db.exec(TIM_ANNUAL_SCHEMA);await db.exec(TIM_ANNUAL_DETAILS_SCHEMA);await db.exec(TIM_USERS_SCHEMA);}finally{await db.close();}})().catch(e=>{initialized=null;throw e;});
     return initialized;
   };
   async function connect(){await ensure();const db=await open({filename:dbPath,driver:sqlite3.Database});await db.exec('PRAGMA busy_timeout=30000;');return db;}
-  // Reuse verified login tokens, not a caller-supplied userId.
+  // Contas TIM independentes, armazenadas somente no tim_operacao.db.
+  const timUsers = timUsersModule(connect);
+  router.use('/accounts',timUsers.router);
+  // O login Samsung legado permanece inalterado. Tokens TIM só dão acesso às rotas TIM.
   async function readAuth(req:Request,res:Response,next:NextFunction){
     try{
-      const token=bearer(req), id=readMetasToken(token);
+      const token=bearer(req);
+      if(token.startsWith('tim1.')){
+        const tim=await timUsers.verifyTimUser(token);
+        if(!tim)return res.status(401).json({error:'Sessão TIM expirada ou inválida.'});
+        if(!tim.scope.network&&!tim.scope.stores.length)return res.status(403).json({error:'Nenhuma filial TIM autorizada para este usuário.'});
+        res.locals.timScope=tim.scope;res.locals.timUserId=`tim:${tim.identity.id}`;
+        res.setHeader('Cache-Control','no-store');return next();
+      }
+      const id=readMetasToken(token);
       if(!id)return res.status(401).json({error:'Sessão TIM ausente. Entre novamente no TeleFluxo.'});
       const user=await prisma.user.findUnique({where:{id}});
       if(!user||verifyMetasToken(token,user.password)!==id)return res.status(401).json({error:'Sessão expirada ou inválida. Entre novamente.'});
