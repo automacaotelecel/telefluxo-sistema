@@ -5,8 +5,8 @@
     py backend/scripts/enviar_fechamento_diario.py --conferir
     py backend/scripts/enviar_fechamento_diario.py --enviar
 
-O servidor é a fonte da data (Brasília) e só permite o envio após 22h30,
-com vendas sincronizadas após 21h00 e quando a automação estiver habilitada.
+O servidor é a fonte da data (Brasília) e só permite o envio após 22h40,
+com vendas sincronizadas após 22h30 e quando a automação estiver habilitada.
 """
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Consulta ou envia o fechamento diário TeleFluxo.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--conferir", action="store_true", help="Somente avalia fontes, SEM enviar notificações.")
-    mode.add_argument("--enviar", action="store_true", help="Envia APÓS 22h30, se todas as validações passarem.")
+    mode.add_argument("--enviar", action="store_true", help="Envia APÓS 22h40, se todas as validações passarem.")
     parser.add_argument("--url", default=os.environ.get("TELEFLUXO_BACKEND_URL", DEFAULT_SERVER), help="URL base do backend Render.")
     args = parser.parse_args()
     base = args.url.rstrip("/")

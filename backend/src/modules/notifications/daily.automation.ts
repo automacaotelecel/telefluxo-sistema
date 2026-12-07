@@ -9,8 +9,8 @@ import fs from 'fs';
 import sqlite3 from 'sqlite3';
 
 type Db = Awaited<ReturnType<typeof open>>;
-export const AUTOMATION_CUTOFF = '22:30';
-export const REQUIRED_SYNC_AFTER = '21:00';
+export const AUTOMATION_CUTOFF = '22:40';
+export const REQUIRED_SYNC_AFTER = '22:30';
 
 export function brazilParts(instant: Date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-US', {
