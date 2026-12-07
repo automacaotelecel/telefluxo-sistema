@@ -35,7 +35,6 @@ import {
   YAxis,
 } from 'recharts';
 import * as XLSX from 'xlsx';
-import NovemberComparison from './NovemberComparison';
 import ExecutiveReportButton from './ExecutiveReportButton';
 import KpiDrilldownDrawer from './KpiDrilldownDrawer';
 import StoreDetailDrawer from './StoreDetailDrawer';
@@ -1555,18 +1554,6 @@ export default function Home({ currentUser }: Props) {
     return years;
   }, [currentYear]);
 
-  const loadNovember = useCallback(async (from: string, to: string, signal: AbortSignal) => {
-    const response = await fetch(`${API_URL}/api/home/vendas-novembro?year=${from.slice(0, 4)}`, {
-      headers: { Authorization: `Bearer ${sessionStorage.getItem('telefluxo_metas_token') || ''}` }, signal,
-    });
-    const body = await response.json();
-    if (!response.ok) throw new Error(body?.error || 'Falha ao consultar a Samsung.');
-    const rows = body as { date: string; store: string; revenue: number }[];
-    return rows.filter(row => row.date >= from && row.date <= to &&
-      (!storeFilter || normalizarLojaLiquida(row.store) === normalizarLojaLiquida(storeFilter)) &&
-      (!liquidOnly || lojaEhLiquida(row.store, storeClassification))
-    ).map(row => ({ ...row, store: normalizarLojaLiquida(row.store) || row.store }));
-  }, [storeFilter, liquidOnly, storeClassification]);
 
   const dayKey = JSON.stringify([currentUser?.id, today, dailyRevision]);
   const [dayResult, setDayResult] = useState<{ key: string; rows: DailySale[]; error?: string } | null>(null);
@@ -1783,15 +1770,6 @@ export default function Home({ currentUser }: Props) {
               )}
             </div>
 
-            <details className="relative">
-              <summary className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-700 shadow-sm">
-                <BarChart3 size={15}/> Comparativos
-              </summary>
-              <div className="absolute left-0 z-30 mt-1 min-w-max rounded-xl border bg-white p-2 shadow-lg">
-            <NovemberComparison year={currentYearSelected} loadStores={loadNovember}
-              metric={`Faturamento Samsung · ${storeFilter || scopeLabel}${liquidOnly ? ' · Lojas líquidas' : ''}`}/>
-              </div>
-            </details>
 
             {isNetworkView && (
               <select

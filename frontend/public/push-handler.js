@@ -33,6 +33,17 @@ self.addEventListener('notificationclick', (event) => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of windows) {
       if (client.url.split('?')[0] === url.split('?')[0]) {
+        // A URL do fechamento contém a data: a janela aberta precisa navegar.
+        if (client.url !== url) {
+          try {
+            if (typeof client.navigate === 'function') {
+              const moved = await client.navigate(url);
+              if (moved) { await moved.focus(); return; }
+            }
+          } catch (_) { /* Abriremos uma nova janela abaixo. */ }
+          await self.clients.openWindow(url);
+          return;
+        }
         await client.focus();
         return;
       }

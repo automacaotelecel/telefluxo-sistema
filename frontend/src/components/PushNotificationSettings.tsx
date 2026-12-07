@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { BellRing, BellOff, CheckCircle2, Send, X } from 'lucide-react';
 import './PushNotificationSettings.css';
+import DailyClosePanel from './DailyClosePanel';
+import type { DailyReport } from './DailyClosePanel';
 
 type Operation = 'SAMSUNG' | 'TIM';
 type Status = { configured: boolean; publicKey: string | null; endpoints: string[] };
@@ -32,6 +34,12 @@ async function apiRequest<T>(operation: Operation, route: string, body?: unknown
   return data as T;
 }
 
+function brazilIso() {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+  const value = (key: string) => parts.find(p => p.type === key)?.value || '';
+  return `${value('year')}-${value('month')}-${value('day')}`;
+}
+function yesterdayBrazil() { const d = new Date(`${brazilIso()}T12:00:00Z`); d.setUTCDate(d.getUTCDate()-1); return d.toISOString().slice(0,10); }
 function supported(): boolean {
   return window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 }
@@ -68,6 +76,10 @@ export default function PushNotificationSettings({ operation }: { operation: Ope
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const isSupported = supported();
+  const linkedDay = new URLSearchParams(window.location.search).get('fechamento') || '';
+  const [dailyDate, setDailyDate] = useState(/^20\d{2}-\d{2}-\d{2}$/.test(linkedDay) ? linkedDay : yesterdayBrazil());
+  const [dailyOpen, setDailyOpen] = useState(!!linkedDay);
+  const [dailySending, setDailySending] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -82,6 +94,31 @@ export default function PushNotificationSettings({ operation }: { operation: Ope
       .finally(() => { if (live) setReady(true); });
     return () => { live = false; };
   }, [operation, isSupported]);
+
+
+  const loadDay = useCallback((day: string) => apiRequest<DailyReport>(operation, `daily/preview?date=${encodeURIComponent(day)}`), [operation]);
+  const showDaily = () => setDailyOpen(true);
+  const closeDaily = () => {
+    setDailyOpen(false);
+    if (new URLSearchParams(window.location.search).has('fechamento')) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('fechamento');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+  };
+  const sendDailyTest = async () => {
+    if (dailySending) return;
+    setError(''); setMessage('');setDailySending(true);
+    try {
+      const subscription = await existingSubscription(operation);
+      if (!subscription) throw new Error('Ative as notificações neste dispositivo primeiro.');
+      const response = await apiRequest<{message:string}>(operation, 'daily/send-test', {
+        endpoint: subscription.endpoint, date: dailyDate,
+      });
+      setMessage(response.message);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setDailySending(false); }
+  };
 
   const enable = async () => {
     if (!isSupported || !config?.publicKey || loading) return;
@@ -101,7 +138,7 @@ export default function PushNotificationSettings({ operation }: { operation: Ope
       }
       await apiRequest<{ok:boolean}>(operation, 'subscribe', { subscription: subscription.toJSON() });
       setEnabled(true);
-      setMessage('Notificações ativadas neste dispositivo. Use “Enviar teste” para conferir.');
+      setMessage('Notificações ativadas neste dispositivo.');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally { setLoading(false); }
@@ -139,7 +176,7 @@ export default function PushNotificationSettings({ operation }: { operation: Ope
       <BellRing size={17} /> <span className="tf-push-trigger-text">Notificações</span>
     </button>
     {expanded && <section className="tf-push-panel" aria-label="Configurações de notificações">
-      <header className="tf-push-title"><div><b>Notificações {operation === 'TIM' ? 'TIM' : 'Samsung'}</b><small>Fechamento diário · fase de teste</small></div><button type="button" aria-label="Fechar" onClick={() => setExpanded(false)}><X size={18}/></button></header>
+      <header className="tf-push-title"><div><b>Notificações {operation === 'TIM' ? 'TIM' : 'Samsung'}</b></div><button type="button" aria-label="Fechar" onClick={() => setExpanded(false)}><X size={18}/></button></header>
       {!isSupported ? <p className="tf-push-warning">Este navegador ainda não disponibiliza Web Push neste modo. No iPhone, instale o TeleFluxo na Tela de Início e abra pelo ícone.</p>
       : !ready ? <p>Verificando configuração...</p>
       : !config?.configured ? <p className="tf-push-warning">O servidor ainda não tem as chaves VAPID configuradas. Consulte o manual de instalação.</p>
@@ -147,10 +184,15 @@ export default function PushNotificationSettings({ operation }: { operation: Ope
         <div className="tf-push-state">{enabled ? <CheckCircle2 size={18}/> : <BellOff size={18}/>}<span>{enabled ? 'Notificações ativas neste dispositivo' : 'Notificações desativadas neste dispositivo'}</span></div>
         <button type="button" className="tf-push-primary" disabled={loading} onClick={enabled ? disable : enable}>{enabled ? 'Desativar notificações' : 'Ativar notificações'}</button>
         {enabled && <button type="button" className="tf-push-secondary" disabled={loading} onClick={sendTest}><Send size={15}/> Enviar teste para mim</button>}
-        <p className="tf-push-note">Nesta fase, não existe envio automático. Somente o administrador que ativar receberá testes enviados para seu próprio dispositivo.</p>
+        <label className="tf-daily-date-select">Data do fechamento
+          <input type="date" value={dailyDate} max={brazilIso()} min="2025-01-01" onChange={event => setDailyDate(event.target.value)}/>
+        </label>
+        <button type="button" className="tf-push-secondary" disabled={loading || dailySending} onClick={showDaily}>Ver resumo do dia</button>
+        {enabled && <button type="button" className="tf-push-secondary" disabled={loading || dailySending || dailyDate >= brazilIso()} onClick={sendDailyTest}><Send size={15}/> Enviar fechamento de teste para mim</button>}
       </>}
       {error && <p className="tf-push-error" role="alert">{error}</p>}
       {message && <p className="tf-push-success" role="status">{message}</p>}
     </section>}
+    {dailyOpen && <DailyClosePanel date={dailyDate} load={loadDay} onClose={closeDaily}/>}
   </div>;
 }

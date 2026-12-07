@@ -565,11 +565,45 @@ app.use('/api/tim', createTimRoutes({
 }));
 
 // NOTIFICAÇÕES PUSH — SAMSUNG E TIM
+
 app.use('/api/notifications', createPushRoutes({
-    prisma,
-    databaseDir: DATABASE_DIR,
-    timDbPath: path.join(DATABASE_DIR, 'tim_operacao.db'),
+  prisma,
+  databaseDir: DATABASE_DIR,
+  timDbPath: path.join(DATABASE_DIR, 'tim_operacao.db'),
+
+  getSamsungDaily: async (userId: string, date: string) => {
+    const { rows, source } = await homeLoadSalesRows({
+      userId,
+      startDate: date,
+      endDate: date,
+    });
+
+    const byStore = new Map<string, number>();
+
+    for (const row of rows) {
+      if (String(row.data_emissao || '').slice(0, 10) !== date) {
+        continue;
+      }
+
+      const store = homeStoreNameFromRow(row);
+
+      byStore.set(
+        store,
+        (byStore.get(store) || 0) +
+        homeToNumber(row.total_liquido)
+      );
+    }
+
+    return {
+      source,
+      stores: Array.from(
+        byStore,
+        ([store, revenue]) => ({ store, revenue })
+      ),
+    };
+  },
 }));
+
 
 app.use('/uploads', express.static(path.join(ROOT_DIR, 'uploads')));
 
