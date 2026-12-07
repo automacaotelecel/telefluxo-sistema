@@ -1,0 +1,33 @@
+{
+  "id": "/tim",
+  "name": "TeleFluxo TIM",
+  "short_name": "TeleFluxo TIM",
+  "description": "Gestão comercial e indicadores da operação TIM",
+  "lang": "pt-BR",
+  "start_url": "/tim",
+  "scope": "/tim",
+  "display": "standalone",
+  "background_color": "#0B1738",
+  "theme_color": "#002198",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/tim/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/tim/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/tim/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
