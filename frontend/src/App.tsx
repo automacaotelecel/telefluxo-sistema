@@ -9,9 +9,7 @@ import { SantaHat } from "./components/ChristmasDecor";
 import Agenda from "./components/Agenda";
 import ManagerDashboard from "./components/ManagerDashboard";
 import SalesDashboard from "./components/SalesDashboard";
-import NotificationBell from "./components/NotificationBell";
 import PushNotificationSettings from "./components/PushNotificationSettings";
-import AlertCenterBell from "./components/AlertCenterBell";
 import GlobalSearch from './components/GlobalSearch';
 import IntelligentAlerts from './components/IntelligentAlerts';
 import ExecutiveDashboard from './components/ExecutiveDashboard';
@@ -590,13 +588,25 @@ function App() {
               </p>
             </div>
 
-            <button
-              onClick={() => setIsUserModalOpen(true)}
-              className="w-full md:w-auto bg-slate-900 text-white px-6 py-3 rounded-2xl font-black text-xs uppercase flex gap-2 hover:bg-slate-800 shadow-lg transition-all active:scale-95 justify-center items-center"
-            >
-              <Plus size={16} />
-              Novo Membro
-            </button>
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+              <a
+                href="https://cronograma-topaz.vercel.app/"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Abrir demandas da automação"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-center text-[11px] font-extrabold text-slate-700 shadow-sm transition hover:bg-orange-50 hover:text-orange-700 sm:w-auto"
+              >
+                <ExternalLink size={15} className="shrink-0" />
+                Demandas da automação em andamento
+              </a>
+              <button
+                onClick={() => setIsUserModalOpen(true)}
+                className="w-full sm:w-auto bg-slate-900 text-white px-6 py-3 rounded-2xl font-black text-xs uppercase flex gap-2 hover:bg-slate-800 shadow-lg transition-all active:scale-95 justify-center items-center"
+              >
+                <Plus size={16} />
+                Novo Membro
+              </button>
+            </div>
           </div>
 
           <UserList />
@@ -1098,16 +1108,7 @@ function App() {
               }}
             />
 
-            <a
-              href="https://cronograma-topaz.vercel.app/"
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Abrir Demandas e projetos"
-              className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-[10px] font-black uppercase tracking-wide text-slate-600 shadow-sm transition-all hover:border-orange-300 hover:bg-orange-50 hover:text-orange-600 md:px-4"
-            >
-              <ExternalLink size={15} className="shrink-0" />
-              <span className="hidden xl:inline">Demandas e projetos</span>
-            </a>
+
 
             <Clark
               currentUser={user}
@@ -1124,11 +1125,6 @@ function App() {
               onNavigateContracts={canUseClarkDiretoria ? () => handleNavigate('contract_analyzer') : undefined}
               onNavigateOnlinePrices={canUseClarkDiretoria ? () => handleNavigate('online_prices') : undefined}
             />
-            <AlertCenterBell
-              currentUser={user}
-              onOpenCenter={() => handleNavigate('alertas_inteligentes')}
-            />
-            <NotificationBell currentUser={user} />
             {(isAdmin || ['CEO', 'DIRETOR', 'DIRETORIA', 'MASTER'].includes(userRole)) && String(user?.operation || '').toUpperCase() !== 'TIM' && <PushNotificationSettings operation="SAMSUNG" />}
           </div>
         </header>

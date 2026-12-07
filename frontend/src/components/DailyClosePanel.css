@@ -17,3 +17,8 @@
 .tf-daily-alert{display:flex;align-items:center;gap:9px;margin:14px 24px 0;padding:10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:9px;color:#9a3412;font-size:12px}.tf-daily-alert svg{flex-shrink:0}
 .tf-daily-date-select{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:12px 0;font-size:12px}.tf-daily-date-select input{border:1px solid #cbd5e1;padding:7px;border-radius:7px;max-width:180px;background:#fff;color:#0f172a;font-size:12px}
 @media(max-width:700px){.tf-daily-overlay{padding:0;align-items:stretch}.tf-daily-dialog{border-radius:0;max-height:100dvh}.tf-daily-header{padding:16px;gap:8px}.tf-daily-title h2{font-size:19px}.tf-daily-title p{display:none}.tf-daily-operations{padding:12px;gap:12px;grid-template-columns:1fr}.tf-daily-operation{padding:14px}.tf-daily-alert{margin:10px 12px 0}.tf-daily-combined{margin:0 12px 14px;flex-wrap:wrap}.tf-daily-footer{padding:0 12px 15px}}
+
+/* Detalhamento de vendas + Boost, responsivo e sem alterar outros painéis. */
+.tf-daily-boost{flex-wrap:wrap;align-items:center}
+.tf-daily-boost>span{display:inline-flex;gap:5px;align-items:center}
+.tf-daily-boost strong{white-space:nowrap}

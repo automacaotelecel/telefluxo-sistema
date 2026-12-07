@@ -152,11 +152,11 @@ export default function GlobalSearch({ currentUser, onNavigate, onOpenStore }: P
       <button
         onClick={() => setOpen(true)}
         className="hidden h-10 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-500 transition hover:border-slate-300 hover:bg-white hover:text-slate-900 sm:flex"
-        title="Busca global (Ctrl + K)"
+        title="Buscar no TeleFluxo"
       >
         <Search size={15} />
         <span className="hidden lg:inline">Buscar no TeleFluxo</span>
-        <kbd className="hidden rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[9px] font-black text-slate-400 lg:inline">Ctrl K</kbd>
+        
       </button>
 
       <button

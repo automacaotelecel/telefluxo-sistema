@@ -745,19 +745,47 @@ function InsuranceRankingCard({
 }
 
 function OperationalPanel({
-  operations,
-  kpis,
-  loading,
-  storeMode,
+  operations, kpis, loading, storeMode, storeRows, period,
 }: {
   operations?: DashboardData['operations'];
   kpis: DashboardData['kpis'];
   loading: boolean;
   storeMode: boolean;
+  storeRows: NonNullable<DashboardData['stores']>;
+  period?: DashboardData['period'];
 }) {
   const categories = operations?.categorias || [];
   const regions = operations?.regioes || [];
-  const maxCategory = Math.max(1, ...categories.map((item) => Number(item.faturamento || 0)));
+  // Prêmios são somados à venda apenas na apresentação, sem mudar a API.
+  const insuranceCompatible =
+    operations?.insuranceScope === 'selected_period' ||
+    (operations?.insuranceScope === 'month_to_date' &&
+      period?.isCurrentMonth === true &&
+      Boolean(period.startDate?.endsWith('-01')) &&
+      period.endDate === localIsoDate());
+  const insuranceAvailable = typeof kpis?.seguros === 'number' && Number.isFinite(kpis.seguros);
+  const canCombineInsurance = insuranceAvailable && insuranceCompatible;
+  const insurance = canCombineInsurance ? Number(kpis?.seguros || 0) : 0;
+  const sales = Number(kpis?.faturamentoMes || 0);
+  const days = Math.max(1, Number(period?.daysSelected || 1));
+  // Mesma projeção relativa do faturamento para não misturar metodologias.
+  const projectionFactor = period?.isCurrentMonth
+    ? (sales > 0 && Number(kpis?.tendenciaMes || 0) > 0
+        ? Number(kpis?.tendenciaMes || 0) / sales
+        : Number(period?.daysInMonth || days) / days)
+    : 1;
+  const insuranceTrend = insurance * projectionFactor;
+  const featuredInsurance = [...storeRows]
+    .filter(row => Number(row.seguros || 0) > 0)
+    .sort((a,b) => Number(b.seguros || 0)-Number(a.seguros || 0))[0];
+  const categoryItems = [
+    ...categories.slice(0,6).map(item => ({ ...item, insuranceCategory:false })),
+    ...(canCombineInsurance ? [{
+      categoria:'SEGUROS', faturamento:insurance, quantidade:0,
+      participacao:0, insuranceCategory:true,
+    }] : []),
+  ];
+  const maxCategory = Math.max(1, ...categoryItems.map(item => Number(item.faturamento || 0)));
 
   const regionChartData = useMemo(() => {
     return regions
@@ -773,28 +801,17 @@ function OperationalPanel({
   const singleRegion = regionChartData.length === 1 ? regionChartData[0] : null;
 
   const mini = [
-    {
-      label: 'Peças vendidas',
-      value: loading ? '—' : number(operations?.quantidade || kpis?.pecasMes || 0),
-      icon: Package,
-    },
-    {
-      label: 'Ticket médio',
-      value: loading ? '—' : money(kpis?.ticketMedio || 0),
-      icon: Gauge,
-    },
-    {
-      label: 'Média por dia',
-      value: loading ? '—' : money(operations?.mediaDiaria || 0),
-      icon: Activity,
-    },
-    {
-      label: storeMode ? 'Vendedores ativos' : 'Lojas ativas',
-      value: loading
-        ? '—'
-        : number(storeMode ? operations?.vendedoresAtivos || 0 : operations?.lojasAtivas || 0),
-      icon: storeMode ? UserRound : Store,
-    },
+    { label: 'Faturamento mensal + Seguro',
+      value: loading ? '—' : canCombineInsurance ? money(sales + insurance) : '—',
+      icon: CircleDollarSign },
+    { label: 'Tendência mês + Seguro',
+      value: loading ? '—' : canCombineInsurance ? money(Number(kpis?.tendenciaMes || 0) + insuranceTrend) : '—',
+      icon: BarChart3 },
+    { label: 'Média diária total',
+      value: loading ? '—' : canCombineInsurance ? money((sales + insurance) / days) : '—',
+      icon: Activity },
+    { label: 'Ticket médio', value: loading ? '—' : money(kpis?.ticketMedio || 0),
+      icon: Gauge },
   ];
 
   const cardClass =
@@ -837,7 +854,7 @@ function OperationalPanel({
           <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-emerald-100 bg-emerald-50/70 px-3 py-3 sm:px-3.5">
             <div className="min-w-0">
               <p className="text-[7px] font-black uppercase tracking-[0.12em] text-emerald-700 sm:text-[8px] sm:tracking-[0.14em]">
-                Destaque do período
+                Destaque do mês Faturamento
               </p>
               <p className="mt-1 truncate text-[10px] font-black text-slate-900 sm:text-[11px]">
                 {operations.topLoja.loja}
@@ -848,6 +865,18 @@ function OperationalPanel({
             </p>
           </div>
         )}
+        {featuredInsurance && canCombineInsurance && (
+          <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-sky-100 bg-sky-50 px-3 py-2">
+            <div className="min-w-0">
+              <p className="text-[8px] font-black uppercase text-sky-800">Destaque do mês Seguros</p>
+              <p className="truncate text-[11px] font-black text-slate-900">{featuredInsurance.loja}</p>
+            </div>
+            <p className="shrink-0 text-[11px] font-black text-sky-900">{money(featuredInsurance.seguros)}</p>
+          </div>
+        )}
+        {!canCombineInsurance && !loading &&
+          <p className="mt-2 text-[10px] text-amber-700">Seguros indisponíveis no mesmo período.</p>
+        }
       </div>
 
       <div className={cardClass}>
@@ -866,8 +895,8 @@ function OperationalPanel({
         </div>
 
         <div className="mt-5 space-y-3">
-          {categories.length ? (
-            categories.slice(0, 6).map((item) => (
+          {categoryItems.length ? (
+            categoryItems.map((item) => (
               <div key={item.categoria}>
                 <div className="mb-1.5 flex items-center justify-between gap-3">
                   <span className="truncate text-[10px] font-bold text-slate-600 sm:text-[11px]">
@@ -879,7 +908,7 @@ function OperationalPanel({
                 </div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
                   <div
-                    className="h-full rounded-full bg-orange-500"
+                    className={`h-full rounded-full ${item.insuranceCategory ? "bg-sky-500" : "bg-orange-500"}`}
                     style={{ width: `${Math.max(4, (Number(item.faturamento || 0) / maxCategory) * 100)}%` }}
                   />
                 </div>
@@ -2086,6 +2115,8 @@ export default function Home({ currentUser }: Props) {
             kpis={kpis}
             loading={viewLoading}
             storeMode={isStoreAnalysis || (!isMultiStoreView && dashboard?.scope?.type === 'store')}
+            storeRows={visibleStores}
+            period={effectivePeriod}
           />
         )}
 
@@ -2199,11 +2230,11 @@ export default function Home({ currentUser }: Props) {
             </div>
 
             <div className="hidden md:block">
-              <table className="w-full min-w-[650px] border-separate border-spacing-y-1 text-left">
+              <table className="w-full min-w-[650px] border-separate border-spacing-y-0.5 text-left">
                 <thead>
                   <tr className="text-[8px] font-black uppercase tracking-[0.14em] text-slate-400">
-                    <th className="px-2.5 py-1.5">{isNetworkView ? '#' : 'Escopo'}</th>
-                    <th className="px-2.5 py-1.5">Loja</th>
+                    <th className="px-2.5 py-2">{isNetworkView ? '#' : 'Escopo'}</th>
+                    <th className="px-2.5 py-2">Loja</th>
                     <th className="px-3 py-2 text-right">Faturamento</th>
                     <th className="px-3 py-2 text-right">Acessórios</th>
                     <th className="px-3 py-2 text-right">Películas</th>
@@ -2228,14 +2259,14 @@ export default function Home({ currentUser }: Props) {
                               : 'bg-slate-50/80 hover:bg-orange-50'
                           }`}
                         >
-                          <td className="rounded-l-xl px-2.5 py-2.5 text-slate-400">
+                          <td className="rounded-l-xl px-2.5 py-2 text-slate-400">
                             {isNetworkView ? (
                               String(index + 1).padStart(2, '0')
                             ) : (
                               <ShieldCheck size={15} className="text-emerald-600" />
                             )}
                           </td>
-                          <td className="px-2.5 py-2.5 font-black text-slate-900">
+                          <td className="px-2.5 py-2 font-black text-slate-900">
                             <div className="flex items-center gap-2">
                               <span>{store.loja}</span>
                               {active && (
@@ -2245,15 +2276,15 @@ export default function Home({ currentUser }: Props) {
                               )}
                             </div>
                           </td>
-                          <td className="px-2.5 py-2.5 text-right">{money(store.faturamento)}</td>
-                          <td className="px-2.5 py-2.5 text-right">
+                          <td className="px-2.5 py-2 text-right">{money(store.faturamento)}</td>
+                          <td className="px-2.5 py-2 text-right">
                             {number(store.conversaoAcessorios, 1)}%
                           </td>
-                          <td className="px-2.5 py-2.5 text-right">
+                          <td className="px-2.5 py-2 text-right">
                             {number(store.conversaoPeliculas, 1)}%
                           </td>
-                          <td className="px-2.5 py-2.5 text-right">{number(store.seguroPct, 1)}%</td>
-                          <td className="rounded-r-xl px-2.5 py-2.5 text-right">
+                          <td className="px-2.5 py-2 text-right">{number(store.seguroPct, 1)}%</td>
+                          <td className="rounded-r-xl px-2.5 py-2 text-right">
                             <button
                               type="button"
                               onClick={(event) => {
