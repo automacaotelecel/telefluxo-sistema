@@ -1,0 +1,3 @@
+# Netlify: entrada TIM sem extensao, preservando o portal Samsung em /.
+/tim   /tim.html   200
+/tim/  /tim.html   200

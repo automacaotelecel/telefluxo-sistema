@@ -1,0 +1,6 @@
+/sw.js
+  Cache-Control: no-cache
+/tim-sw.js
+  Cache-Control: no-cache
+/push-handler.js
+  Cache-Control: no-cache

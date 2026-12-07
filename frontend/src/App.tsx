@@ -10,6 +10,7 @@ import Agenda from "./components/Agenda";
 import ManagerDashboard from "./components/ManagerDashboard";
 import SalesDashboard from "./components/SalesDashboard";
 import NotificationBell from "./components/NotificationBell";
+import PushNotificationSettings from "./components/PushNotificationSettings";
 import AlertCenterBell from "./components/AlertCenterBell";
 import GlobalSearch from './components/GlobalSearch';
 import IntelligentAlerts from './components/IntelligentAlerts';
@@ -1128,6 +1129,7 @@ function App() {
               onOpenCenter={() => handleNavigate('alertas_inteligentes')}
             />
             <NotificationBell currentUser={user} />
+            {(isAdmin || ['CEO', 'DIRETOR', 'DIRETORIA', 'MASTER'].includes(userRole)) && String(user?.operation || '').toUpperCase() !== 'TIM' && <PushNotificationSettings operation="SAMSUNG" />}
           </div>
         </header>
         )}

@@ -9,7 +9,7 @@ export type Row = Record<string,string|number|null>;
 export type Report = {kind:Kind;summary:Metric;groups:Record<string,Group[]>;periods:Period[];rows:Row[];total:number;page:number;size:number;revision:string;burstStatus?:'loaded'|'partial'|'missing'|'unsupported'};
 export const API=(import.meta.env.VITE_API_URL || (['localhost','127.0.0.1'].includes(window.location.hostname)?'http://localhost:3000':'https://telefluxo-aplicacao.onrender.com')).replace(/\/$/,'');
 export async function timGet<T>(route:string, signal?:AbortSignal):Promise<T>{
-  const timStandalone=window.location.pathname.endsWith('/tim.html');
+  const timStandalone=/^\/tim(?:\/|\.html|$)/.test(window.location.pathname);
   const token=timStandalone?sessionStorage.getItem('tim_portal_token'):sessionStorage.getItem('telefluxo_metas_token');
   if(!token)throw new Error(timStandalone?'Sessão TIM indisponível. Entre novamente no acesso TIM.':'Sessão segura indisponível. Saia e entre novamente. O servidor precisa de METAS_SESSION_SECRET configurado.');
   const r=await fetch(`${API}/api/tim/${route}`,{headers:{Authorization:`Bearer ${token}`},cache:'no-store',signal});

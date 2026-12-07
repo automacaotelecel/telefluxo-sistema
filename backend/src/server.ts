@@ -20,6 +20,7 @@ import productMasterRoutes from './modules/productMaster/productMaster.routes';
 import { createMetasRoutes } from './modules/metas/metas.routes';
 import { issueMetasToken, readMetasToken, verifyMetasToken } from './modules/metas/metas.session';
 import { createTimRoutes } from './modules/tim/tim.routes';
+import { createPushRoutes } from './modules/notifications/push.routes';
 import { cacheWriteBarrier, samsungReadCache } from './modules/performance/readCache';
 import { refreshProductMaster, resolveProductMaster } from './modules/productMaster/productMaster.service';
 import { recordProductMasterIssue } from './modules/productMaster/productMasterIssues.service';
@@ -561,6 +562,13 @@ app.use(cacheWriteBarrier);
 app.use('/api/tim', createTimRoutes({
     prisma,
     dbPath: path.join(DATABASE_DIR, 'tim_operacao.db')
+}));
+
+// NOTIFICAÇÕES PUSH — SAMSUNG E TIM
+app.use('/api/notifications', createPushRoutes({
+    prisma,
+    databaseDir: DATABASE_DIR,
+    timDbPath: path.join(DATABASE_DIR, 'tim_operacao.db'),
 }));
 
 app.use('/uploads', express.static(path.join(ROOT_DIR, 'uploads')));
@@ -10308,45 +10316,86 @@ async function cachedAnnualStoreCompare(
   );
 }
 
-app.get('/api/home/vendas-novembro', async (req, res) => {
-    try {
-      const token = String(req.header('authorization') || '').replace(/^Bearer\s+/i, '');
-      const userId = readMetasToken(token);
-      const user = userId ? await prisma.user.findUnique({ where: { id: userId } }) : null;
-      const scopeKey = user && performanceScopeKey(req, user);
-      if (!userId || !scopeKey || String(user?.status).toLowerCase() !== 'active') {
-        return res.status(401).json({ error: 'Sessão inválida. Entre novamente.' });
-      }
-      if (!userHasNetworkScope(user) && !getAllowedStoreNamesFromUser(user).length) {
-        return res.status(403).json({ error: 'Usuário sem loja vinculada.' });
-      }
-      const year = String(req.query.year || '');
-      if (!/^\d{4}$/.test(year)) return res.status(400).json({ error: 'Ano inválido.' });
-      const today = getBrazilTodayIso();
-      const result = await samsungReadCache.load(JSON.stringify(['novembro', scopeKey, year]), async () => {
-        const totals = new Map<string, { date: string; store: string; revenue: number }>();
-        // O histórico e o mês corrente podem vir de bases diferentes.
-        for (const [start, end] of [[year + '-11-01', year + '-11-30'], [year + '-12-01', year + '-12-01']] as const) {
-          if (start > today) continue;
-          const { rows } = await homeLoadSalesRows({ userId, startDate: start, endDate: end < today ? end : today });
-          for (const row of rows) {
-            const date = String(row.data_emissao).slice(0, 10);
-            const store = homeStoreNameFromRow(row);
-            const key = date + '|' + store;
-            const total = totals.get(key) || { date, store, revenue: 0 };
-            total.revenue += homeToNumber(row.total_liquido);
-            totals.set(key, total);
-          }
-        }
-        return Array.from(totals.values());
-      });
-      res.setHeader('Cache-Control', 'private, no-store');
-      return res.json(result);
-    } catch (error) {
-      console.error('Erro ao consultar vendas de novembro:', error);
-      return res.status(500).json({ error: 'Falha ao consultar vendas de novembro.' });
+
+app.get('/api/home/vendas-mes', async (req, res) => {
+  try {
+    const token = String(req.header('authorization') || '').replace(/^Bearer\s+/i, '');
+    const userId = readMetasToken(token);
+    const user = userId ? await prisma.user.findUnique({ where: { id: userId } }) : null;
+    const scopeKey = user && performanceScopeKey(req, user);
+
+    if (!userId || !scopeKey || String(user?.status).toLowerCase() !== 'active') {
+      return res.status(401).json({ error: 'Sessão inválida. Entre novamente.' });
     }
-  });
+
+    if (!userHasNetworkScope(user) && !getAllowedStoreNamesFromUser(user).length) {
+      return res.status(403).json({ error: 'Usuário sem loja vinculada.' });
+    }
+
+    const year = Number(req.query.year);
+    const month = Number(req.query.month);
+
+    if (
+      !Number.isInteger(year) || year < 2020 || year > 2100 ||
+      !Number.isInteger(month) || month < 1 || month > 12
+    ) {
+      return res.status(400).json({ error: 'Ano ou mês inválido.' });
+    }
+
+    const yyyyMm = `${year}-${String(month).padStart(2, '0')}`;
+    const from = `${yyyyMm}-01`;
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const until = `${yyyyMm}-${String(lastDay).padStart(2, '0')}`;
+    const today = getBrazilTodayIso();
+
+    const result = await samsungReadCache.load(
+      JSON.stringify(['vendas-mes', scopeKey, year, month]),
+      async () => {
+        if (from > today) return [];
+
+        const { rows } = await homeLoadSalesRows({
+          userId,
+          startDate: from,
+          endDate: until < today ? until : today,
+        });
+
+        const totals = new Map<
+          string,
+          { date: string; store: string; revenue: number }
+        >();
+
+        for (const row of rows) {
+          const date = String(row.data_emissao).slice(0, 10);
+
+          if (date < from || date > until) continue;
+
+          const store = homeStoreNameFromRow(row);
+          const key = date + '|' + store;
+
+          const total = totals.get(key) || {
+            date,
+            store,
+            revenue: 0
+          };
+
+          total.revenue += homeToNumber(row.total_liquido);
+          totals.set(key, total);
+        }
+
+        return Array.from(totals.values());
+      }
+    );
+
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(result);
+  } catch (error) {
+    console.error('Erro ao consultar vendas por mês:', error);
+    return res.status(500).json({
+      error: 'Falha ao consultar vendas do mês.'
+    });
+  }
+});
+
 
   app.get('/api/home/resumo', async (req, res) => {
   try {
