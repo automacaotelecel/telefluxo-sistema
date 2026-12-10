@@ -9,7 +9,7 @@ type StockRow = {
   serial: string; barcode: string; emLinha: string; cluster: string; stockType: string;
 };
 type Run = { id: string; state: string; expectedRows: number; expectedBatches: number;
-  stores: string; updated: number; publishedRows: number; created: number };
+  stores: string; updated: string; publishedRows: number };
 type Batch = { digest: string; rawCount: number };
 type Tx = Prisma.TransactionClient;
 class SyncError extends Error {
@@ -28,7 +28,9 @@ function integer(v: unknown, low: number, high: number): number {
   return v;
 }
 async function getRun(tx: Tx, id: string): Promise<Run> {
-  const rows = await tx.$queryRaw<Run[]>`SELECT * FROM "_StockSyncRun" WHERE id=${id}`;
+  const rows = await tx.$queryRaw<Run[]>`SELECT id, state, expectedRows, expectedBatches,
+stores, CAST(updated AS TEXT) AS updated,
+publishedRows FROM "_StockSyncRun" WHERE id=${id}`;
   const run = rows[0];
   if (!run) return conflict('Carga inexistente ou expirada. Inicie outra.');
   return run;
@@ -88,7 +90,9 @@ export function registerAtomicStockSync(app: Express, prisma: PrismaClient,
       const expired = await tx.$queryRaw<{id:string}[]>`SELECT id FROM "_StockSyncRun" WHERE state='EXPIRED'`;
       for (const item of expired) await clearStaging(tx,item.id);
       await tx.$executeRaw`DELETE FROM "_StockSyncRun" WHERE state!='OPEN' AND updated < ${now-30*86400000}`;
-      const previous = (await tx.$queryRaw<Run[]>`SELECT * FROM "_StockSyncRun" WHERE id=${id}`)[0];
+      const previous = (await tx.$queryRaw<Run[]>`SELECT id, state, expectedRows, expectedBatches,
+          stores, CAST(updated AS TEXT) AS updated,
+          publishedRows FROM "_StockSyncRun" WHERE id=${id}`)[0];
       if (previous) {
         if (Number(previous.expectedRows)!==rows || Number(previous.expectedBatches)!==batches || previous.stores!==storeJson) conflict('ID já usado com manifesto diferente.');
         if (previous.state==='PUBLISHED') return {success:true,state:'PUBLISHED',count:Number(previous.publishedRows)};
