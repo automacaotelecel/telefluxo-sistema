@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express, { Request, Response } from 'express';
 import cors from 'cors';
 import { PrismaClient } from '@prisma/client';
+import { registerAtomicStockSync } from './modules/stockSync/atomicStockSync';
 import fs from 'fs';
 import crypto from 'crypto';
 import csv from 'csv-parser';
@@ -12590,300 +12591,123 @@ app.get('/finance', async (req, res) => {
   }
 });
 
-app.post('/stock/sync', async (req, res) => {
-  const data = req.body;
-  const shouldReset = req.query.reset === 'true';
+function formatAtomicStockRows(data: any[]) {
+  const safeNum = (value: any): number =>
+    estoqueDetalhadoToNumber(value);
 
-  console.log(
-    `📦 Recebendo lote de estoque... Resetar Banco: ${shouldReset}`
-  );
-
-  if (!Array.isArray(data)) {
-  return res.status(400).json({
-    error: 'Formato inválido. Envie uma lista.',
-  });
-  }
-
-  if (shouldReset && data.length === 0) {
-    return res.status(400).json({
-      error: 'Reset recusado: lote de estoque vazio.',
-    });
-  }
-
-  try {
-    const safeNum = (value: any): number =>
-      estoqueDetalhadoToNumber(value);
-
-    const safeStr = (
-      value: any,
-      fallback = ''
-    ): string => {
-      if (value === null || value === undefined) {
-        return fallback;
-      }
-
-      return String(value).trim();
-    };
-
-    const expandedInputRows = data.flatMap(
-      (item: any) => expandStockInputRows(item)
-    );
-
-    const formattedData = deduplicateStockRows(
-      expandedInputRows.map((item: any) => {
-        const emLinhaValue = safeStr(
-          item.EM_LINHA ??
-            item.em_linha ??
-            item.emLinha ??
-            item.linha,
-          ''
-        );
-
-        const clusterValue = safeStr(
-          item.CLUSTER ??
-            item.cluster ??
-            item.Cluster,
-          ''
-        );
-
-        return {
-          cnpj: safeStr(
-            item.CNPJ_ORIGEM ?? item.cnpj
-          ),
-
-          storeName: safeStr(
-            item.NOME_FANTASIA ?? item.storeName,
-            'LOJA'
-          ),
-
-          productCode: safeStr(
-            item.CODIGO_PRODUTO ?? item.productCode
-          ),
-
-          reference: safeStr(
-            item.REFERENCIA ?? item.reference
-          ),
-
-          description: safeStr(
-            item.DESCRICAO ?? item.description,
-            'SEM DESCRIÇÃO'
-          ),
-
-          category: safeStr(
-            item.CATEGORIA ?? item.category,
-            'GERAL'
-          ),
-
-          quantity: safeNum(
-            item.__stockQuantity ??
-              item.QUANTIDADE ??
-              item.quantity
-          ),
-
-          costPrice: safeNum(
-            item.PRECO_CUSTO ?? item.costPrice
-          ),
-
-          salePrice: safeNum(
-            item.PRECO_VENDA ?? item.salePrice
-          ),
-
-          averageCost: safeNum(
-            item.CUSTO_MEDIO ??
-              item.averageCost
-          ),
-
-          acquisitionCost: safeNum(
-            item.CUSTO_SERIAL_ENTRADA ??
-              item.acquisitionCost ??
-              item.ACQUISITION_COST
-          ),
-
-          serial: safeStr(
-            item.SERIAL ?? item.serial
-          ),
-
-          barcode: safeStr(
-            item.CODIGO_BARRAS ??
-              item.COD_BARRA ??
-              item.CODIGO_BARRA ??
-              item.EAN ??
-              item.GTIN ??
-              item.barcode
-          ),
-
-          emLinha: emLinhaValue,
-          cluster: clusterValue,
-
-          stockType: normalizeStockType(
-            item.__stockType ?? extractStockType(item)
-          ),
-        };
-      })
-    );
-
-    if (shouldReset && formattedData.length === 0) {
-      console.error('RESET BLOQUEADO: nenhum estoque válido.');
-
-      return res.status(400).json({
-        error: 'Reset bloqueado: nenhum registro válido foi processado.',
-      });
+  const safeStr = (
+    value: any,
+    fallback = ''
+  ): string => {
+    if (value === null || value === undefined) {
+      return fallback;
     }
 
-    /*
- * A limpeza e a inserção precisam acontecer na mesma transação.
- * Se o createMany falhar, o estoque anterior é restaurado
- * automaticamente pelo SQLite.
- */
-await prisma.$transaction(
-  async (tx) => {
-    if (shouldReset) {
-      await tx.stock.deleteMany();
-    } else if (formattedData.length > 0) {
-      /*
-       * Se o mesmo lote for reenviado por timeout,
-       * removemos os mesmos itens antes de inserir.
-       */
-      const serials = formattedData
-        .map((item) => item.serial.trim())
-        .filter(Boolean);
+    return String(value).trim();
+  };
 
-      if (serials.length > 0) {
-        await tx.stock.deleteMany({
-          where: {
-            serial: {
-              in: serials,
-            },
-          },
-        });
-      }
+  const expandedInputRows = data.flatMap(
+    (item: any) => expandStockInputRows(item)
+  );
 
-      const rowsWithoutSerial = formattedData.filter(
-              (item) => !item.serial.trim()
-            );
-
-            for (const item of rowsWithoutSerial) {
-              await tx.stock.deleteMany({
-                where: {
-                  cnpj: item.cnpj,
-                  storeName: item.storeName,
-                  productCode: item.productCode,
-                  reference: item.reference,
-                  description: item.description,
-                  category: item.category,
-                  serial: '',
-                  stockType: item.stockType,
-                },
-              });
-            }
-          }
-
-          await tx.stock.createMany({
-            data: formattedData,
-          });
-        },
-        {
-          maxWait: 10000,
-          timeout: 30000,
-        }
+  const formattedData = deduplicateStockRows(
+    expandedInputRows.map((item: any) => {
+      const emLinhaValue = safeStr(
+        item.EM_LINHA ??
+          item.em_linha ??
+          item.emLinha ??
+          item.linha,
+        ''
       );
 
-      if (shouldReset) {
-        console.log(
-          '🗑️ Banco de estoque substituído pelo primeiro lote da nova carga.'
-        );
-      }
+      const clusterValue = safeStr(
+        item.CLUSTER ??
+          item.cluster ??
+          item.Cluster,
+        ''
+      );
 
-    
-    // =======================================================
-    // INTELIGÊNCIA DE RASTREAMENTO DE IMEI
-    // =======================================================
-    for (const item of formattedData) {
-      if (item.serial && item.serial.trim() !== '') {
-        const serialClean = item.serial.trim();
+      return {
+        cnpj: safeStr(
+          item.CNPJ_ORIGEM ?? item.cnpj
+        ),
 
-        const existing =
-          await prisma.imeiHistory.findUnique({
-            where: {
-              serial: serialClean,
-            },
-          });
+        storeName: safeStr(
+          item.NOME_FANTASIA ?? item.storeName,
+          'LOJA'
+        ),
 
-        if (!existing) {
-          await prisma.imeiHistory.create({
-            data: {
-              serial: serialClean,
-              productCode: item.productCode,
-              description: item.description,
-              currentStore: item.storeName,
+        productCode: safeStr(
+          item.CODIGO_PRODUTO ?? item.productCode
+        ),
 
-              acquisitionCost:
-                item.acquisitionCost > 0
-                  ? item.acquisitionCost
-                  : null,
-            },
-          });
-        } else {
-          const historyUpdate: any = {};
+        reference: safeStr(
+          item.REFERENCIA ?? item.reference
+        ),
 
-          if (item.acquisitionCost > 0) {
-            historyUpdate.acquisitionCost =
-              item.acquisitionCost;
-          }
+        description: safeStr(
+          item.DESCRICAO ?? item.description,
+          'SEM DESCRIÇÃO'
+        ),
 
-          if (
-            existing.currentStore !==
-            item.storeName
-          ) {
-            historyUpdate.currentStore =
-              item.storeName;
+        category: safeStr(
+          item.CATEGORIA ?? item.category,
+          'GERAL'
+        ),
 
-            historyUpdate.entryDateStore =
-              new Date();
+        quantity: safeNum(
+          item.__stockQuantity ??
+            item.QUANTIDADE ??
+            item.quantity
+        ),
 
-            historyUpdate.transferCount =
-              existing.transferCount + 1;
-          }
+        costPrice: safeNum(
+          item.PRECO_CUSTO ?? item.costPrice
+        ),
 
-          if (
-            Object.keys(historyUpdate).length > 0
-          ) {
-            await prisma.imeiHistory.update({
-              where: {
-                serial: serialClean,
-              },
-              data: historyUpdate,
-            });
-          }
-        }
-      }
-    }  
+        salePrice: safeNum(
+          item.PRECO_VENDA ?? item.salePrice
+        ),
 
-    console.log(
-      `✅ Lote processado com sucesso: ${formattedData.length} registros.`
-    );
+        averageCost: safeNum(
+          item.CUSTO_MEDIO ??
+            item.averageCost
+        ),
 
-    console.log(
-      '🔎 Exemplo do primeiro item salvo:',
-      formattedData[0]
-    );
+        acquisitionCost: safeNum(
+          item.CUSTO_SERIAL_ENTRADA ??
+            item.acquisitionCost ??
+            item.ACQUISITION_COST
+        ),
 
-    return res.json({
-      success: true,
-      count: formattedData.length,
-    });
-  } catch (error: any) {
-    console.error(
-      '❌ ERRO CRÍTICO NO PRISMA:',
-      error
-    );
+        serial: safeStr(
+          item.SERIAL ?? item.serial
+        ),
 
-    return res.status(500).json({
-      error: 'Erro ao sincronizar estoque.',
-      details: error.message,
-    });
-  }
-});
+        barcode: safeStr(
+          item.CODIGO_BARRAS ??
+            item.COD_BARRA ??
+            item.CODIGO_BARRA ??
+            item.EAN ??
+            item.GTIN ??
+            item.barcode
+        ),
+
+        emLinha: emLinhaValue,
+        cluster: clusterValue,
+
+        stockType: normalizeStockType(
+          item.__stockType ?? extractStockType(item)
+        ),
+      };
+    })
+  );
+  return formattedData;
+}
+
+registerAtomicStockSync(app, prisma, formatAtomicStockRows, stockDeduplicationKey);
+
+
 
 // ==========================================
 // 📦 ROTA QUE O REACT USA PARA LER O ESTOQUE
