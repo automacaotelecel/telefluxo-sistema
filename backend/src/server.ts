@@ -6,6 +6,10 @@ import fs from 'fs';
 import crypto from 'crypto';
 import csv from 'csv-parser';
 import * as XLSX from 'xlsx';
+import {
+  calcularComparativo,
+  targetKeys
+} from './modules/comparativos/comparativoCalculos';
 import { open } from 'sqlite';
 import bcrypt from 'bcryptjs';
 import sqlite3 from 'sqlite3';
@@ -19,6 +23,7 @@ import inventoryAuditRoutes from './modules/inventoryAudit/inventoryAudit.routes
 import productMasterRoutes from './modules/productMaster/productMaster.routes';
 import { createMetasRoutes } from './modules/metas/metas.routes';
 import { issueMetasToken, readMetasToken, verifyMetasToken } from './modules/metas/metas.session';
+import { resolveMenuProfile, isSamsungAnalyst } from './modules/security/menuProfiles';
 import { createTimRoutes } from './modules/tim/tim.routes';
 import { createPushRoutes } from './modules/notifications/push.routes';
 import { cacheWriteBarrier, samsungReadCache } from './modules/performance/readCache';
@@ -1966,12 +1971,13 @@ async function requireTeamWrite(req: Request, res: Response, next: express.NextF
         const op = String(actor.operation || '').trim().toUpperCase();
         const storeRole = /LOJA|VENDEDOR|OPERADOR|COLABORADOR/.test(role);
         const leader = ['CEO', 'DIRETOR', 'DIRETORIA', 'MASTER'].includes(role);
-        if (storeRole || (!leader && !actor.isAdmin)) return res.status(403).json({ error: 'Apenas gestores administrativos autorizados podem editar usuários.' });
+        if (isSamsungAnalyst(actor) || storeRole || (!leader && !actor.isAdmin)) return res.status(403).json({ error: 'Apenas gestores administrativos autorizados podem editar usuários.' });
         const globalAdmin = leader || ['', 'GERAL', 'GESTÃO', 'GESTAO'].includes(op);
         if (!globalAdmin) {
             const target = req.params.id ? await prisma.user.findUnique({ where: { id: req.params.id } }) : null;
-            const desiredOp = String(req.body?.operation || target?.operation || '').trim().toUpperCase();
-            const desiredRole = String(req.body?.role || target?.role || '').trim().toUpperCase();
+            const desired = resolveMenuProfile({ ...target, ...req.body });
+            const desiredOp = String(desired.operation || '').trim().toUpperCase();
+            const desiredRole = String(desired.role || '').trim().toUpperCase();
             if ((target && (String(target.operation || '').trim().toUpperCase() !== op || ['CEO','DIRETOR','DIRETORIA','MASTER'].includes(String(target.role || '').trim().toUpperCase()))) || desiredOp !== op || ['CEO','DIRETOR','DIRETORIA','MASTER','SOCIO','SÓCIO'].includes(desiredRole)) {
                 return res.status(403).json({ error: 'A gestão de usuários de outra operação exige perfil administrativo de rede.' });
             }
@@ -1983,7 +1989,8 @@ async function requireTeamWrite(req: Request, res: Response, next: express.NextF
 
 
 app.post('/users', requireTeamWrite, async (req, res) => {
-    const { name, email, password, role, department, operation, isAdmin, managerId, allowedStores } = req.body;
+    const { name, email, password, managerId } = req.body;
+    const { role, department, operation, isAdmin, allowedStores } = resolveMenuProfile(req.body);
     try {
         const id = crypto.randomUUID(); 
         const opValue = operation || "Outros";
@@ -2012,7 +2019,8 @@ app.post('/users', requireTeamWrite, async (req, res) => {
 // ATUALIZAÇÃO DA ROTA PUT /users/:id
 // ATUALIZAÇÃO DA ROTA PUT (GARANTINDO QUE SALVA AS LOJAS)
 app.put('/users/:id', requireTeamWrite, async (req, res) => {
-    const { name, email, role, department, operation, isAdmin, managerId, password, allowedStores } = req.body;
+    const { name, email, managerId, password } = req.body;
+    const { role, department, operation, isAdmin, allowedStores } = resolveMenuProfile(req.body);
     const userId = req.params.id;
 
     if (!userId) {
@@ -21156,6 +21164,9 @@ function roundUpToEndingNine(value: any) {
 }
 
 function getFinalPriceFromRow(row: any) {
+  if (row?.calculoVersao === 2) {
+    return calcularComparativo(row).precoPromocional;
+  }
   return toMoneyNumber(
     row.precoFinal ??
     row.preco_final ??
@@ -21169,6 +21180,9 @@ function getFinalPriceFromRow(row: any) {
 }
 
 function normalizeComparativoRowForExcel(row: any) {
+  if (row?.calculoVersao === 2) {
+    row = calcularComparativo(row);
+  }
   const precoFinal = getFinalPriceFromRow(row);
   const preco18x = roundUpToEndingNine(precoFinal * 1.06);
 
@@ -21188,7 +21202,12 @@ function normalizeComparativoRowForExcel(row: any) {
     'QTD ESTOQUE': toMoneyNumber(row.qtdEstoque ?? row['QTD ESTOQUE']),
     'CUSTO MÉDIO': toMoneyNumber(row.custoMedioEstoque ?? row['CUSTO MÉDIO']),
     'MARGEM ESTOQUE': row.margemEstoque ?? row['MARGEM ESTOQUE'] ?? '',
-    'NOVO CUSTO MÉDIO': toMoneyNumber(row.novoCustoMedio ?? row['NOVO CUSTO MÉDIO']),
+    'NOVO CUSTO MÉDIO':
+      row?.calculoVersao === 2
+        ? row.novoCustoMedio
+        : toMoneyNumber(
+            row.novoCustoMedio ?? row['NOVO CUSTO MÉDIO']
+          ),
     'MARGEM PRICE': row.margemPrice ?? row['MARGEM PRICE'] ?? '',
     'QTD VENDIDA': toMoneyNumber(row.qtdVendida ?? row['QTD VENDIDA']),
     'PRICE REBATE': toMoneyNumber(row.priceRebate ?? row['PRICE REBATE']),
@@ -21197,6 +21216,41 @@ function normalizeComparativoRowForExcel(row: any) {
     'PRICE SIP': toMoneyNumber(row.priceSip ?? row['PRICE SIP']),
     'OFERTA ATUAL': toMoneyNumber(row.ofertaAtual ?? row['OFERTA ATUAL']),
     'STATUS': row.status || row.STATUS || '',
+    ...(row?.calculoVersao === 2 ? {
+  'CATEGORIA': row.categoria ?? '',
+  'PREÇO SAMSUNG (PRICE LIST)': row.precoSamsungPriceList,
+  '% TABELA PIX': row.percentualPix,
+  'PREÇO REBATE SAMSUNG': row.precoRebateSamsung,
+  'DESCONTOS GERAIS': row.descontoGeral,
+  'CUSTO TOTAL EM ESTOQUE': row.custoTotalEstoque,
+  'MARGEM ESTOQUE (VARIÁVEL)': row.margemEstoqueVariavel,
+  'MARGEM CUSTO (PRICE LIST)': row.margemCustoPriceList,
+    ...Object.fromEntries(
+      targetKeys.map((k, i) => [
+        [
+          'TARGET REBATE',
+          'TARGET DISPONÍVEL REBATE',
+          'TARGET TRADE IN',
+          'TARGET DISPONÍVEL TRADE IN',
+          'TARGET BOGO',
+          'TARGET DISPONÍVEL BOGO',
+          'TARGET SIP',
+          'TARGET DISPONÍVEL SIP'
+        ][i],
+        row[k] ?? null
+      ])
+    ),
+
+    'TOTAL TARGET': row.totalTarget,
+    'TOTAL PRICE': row.totalPrice,
+    'SUGESTÃO SSG': row.sugestaoSsg,
+    'ONLINE MAIS BARATO': row.onlineMaisBarato,
+    'DIF ONLINE': row.diferencaOnline,
+    'TIPO DE PROMOÇÃO SAMSUNG E DATA': row.tipoPromocao,
+    'PERÍODO': row.periodo,
+    'ORIGEM PRICE LIST': row.origemPriceList,
+    'ORIGEM DADOS': row.origemDados
+  } : {}),
   };
 }
 
@@ -21257,6 +21311,34 @@ function buildComparativoWorkbookBuffer(row: any, override?: any) {
   XLSX.utils.book_append_sheet(workbook, wsSemOfertas, 'Sem Ofertas');
   XLSX.utils.book_append_sheet(workbook, wsTabelaFinal, 'Tabela Final');
   XLSX.utils.book_append_sheet(workbook, wsResumo, 'Resumo');
+  for (const ws of [
+  wsComOfertas,
+  wsSemOfertas,
+  wsTabelaFinal
+  ]) {
+    if (!ws['!ref']) continue;
+
+    const range = XLSX.utils.decode_range(ws['!ref']);
+
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const header = String(
+        ws[XLSX.utils.encode_cell({ r: 0, c })]?.v || ''
+      );
+
+      if (
+        header.includes('MARGEM') ||
+        header === '% TABELA PIX'
+      ) {
+        for (let r = 1; r <= range.e.r; r++) {
+          const cell = ws[XLSX.utils.encode_cell({ r, c })];
+
+          if (cell?.t === 'n') {
+            cell.z = '0.00%';
+          }
+        }
+      }
+    }
+  }
 
   return XLSX.write(workbook, {
     type: 'buffer',
@@ -21269,23 +21351,36 @@ function getComparativoPayloadFromRequest(body: any, row: any) {
   const comOfertasAtual = safeJsonParse(row.com_ofertas_json, []);
   const semOfertasAtual = safeJsonParse(row.sem_ofertas_json, []);
 
-  const payloadBody = body?.payload && typeof body.payload === 'object'
-    ? body.payload
-    : null;
+  const payloadBody =
+    body?.payload && typeof body.payload === 'object'
+      ? body.payload
+      : null;
 
-  const comOfertas =
+  const comOfertasRaw =
     Array.isArray(body?.comOfertas)
       ? body.comOfertas
       : Array.isArray(payloadBody?.comOfertas)
         ? payloadBody.comOfertas
         : comOfertasAtual;
 
-  const semOfertas =
+  const semOfertasRaw =
     Array.isArray(body?.semOfertas)
       ? body.semOfertas
       : Array.isArray(payloadBody?.semOfertas)
         ? payloadBody.semOfertas
         : semOfertasAtual;
+
+  const comOfertas = (
+    Array.isArray(comOfertasRaw) ? comOfertasRaw : []
+  ).map((r: any) =>
+    r?.calculoVersao === 2 ? calcularComparativo(r) : r
+  );
+
+  const semOfertas = (
+    Array.isArray(semOfertasRaw) ? semOfertasRaw : []
+  ).map((r: any) =>
+    r?.calculoVersao === 2 ? calcularComparativo(r) : r
+  );
 
   const payload = {
     ...payloadAtual,
@@ -21356,7 +21451,14 @@ function normalizeFinalTableRow(row: any) {
   const descSip = roundMoney(pickRowValue(row, ['descontoSip', 'DESC. SIP', 'SIP DESC. MANUAL'], 0));
 
   const totalDesconto = roundMoney(descTelecel + descRebate + descTradeIn + descBogo + descSip);
-  const precoFinal = roundMoney(Math.max(precoSamsung - totalDesconto, 0));
+  const v2 =
+    row?.calculoVersao === 2
+      ? calcularComparativo(row)
+      : null;
+
+  const precoFinal = v2
+    ? v2.precoPromocional
+    : roundMoney(Math.max(precoSamsung - totalDesconto, 0));
   const preco18x = roundUpToEndingNine(precoFinal * 1.06);
 
   // Base original da tabela de preços usada no comparativo.
@@ -21376,7 +21478,14 @@ function normalizeFinalTableRow(row: any) {
     descTradeIn,
     descBogo,
     descSip,
-    precoFinal,
+
+    ...(v2 ? {
+      calculoVersao: 2,
+      percentualPix: v2.percentualPix,
+      descontoGeral: toMoneyNumber(row.descontoGeral)
+    } : {}),
+
+precoFinal,
     preco18x,
     changed,
     excel: {
@@ -21388,6 +21497,12 @@ function normalizeFinalTableRow(row: any) {
       'TRADE IN DESC. AUTOMATICO': descTradeIn,
       'BOGO / CASH BACK DESC. MANUAL': descBogo,
       'SIP DESC. MANUAL': descSip,
+
+      ...(v2 ? {
+        'DESCONTOS GERAIS': toMoneyNumber(row.descontoGeral),
+        '% TABELA PIX': v2.percentualPix
+      } : {}),
+
       'PREÇO FINAL': precoFinal,
       'PREÇO PARCELAMENTO 18x': preco18x,
     },
@@ -21421,6 +21536,11 @@ function buildFinalTableWorkbookBuffer(finalRows: any[], titulo: string) {
     'TRADE IN DESC. AUTOMATICO',
     'BOGO / CASH BACK DESC. MANUAL',
     'SIP DESC. MANUAL',
+
+    ...(finalRows.some(r => r.calculoVersao === 2)
+      ? ['DESCONTOS GERAIS', '% TABELA PIX']
+      : []),
+
     'PREÇO FINAL',
     'PREÇO PARCELAMENTO 18x',
   ];
@@ -21434,18 +21554,13 @@ function buildFinalTableWorkbookBuffer(finalRows: any[], titulo: string) {
   const workbook = XLSX.utils.book_new();
   const sheet = XLSX.utils.aoa_to_sheet(aoa);
 
-  sheet['!cols'] = [
-    { wch: 36 },
-    { wch: 16 },
-    { wch: 15 },
-    { wch: 20 },
-    { wch: 23 },
-    { wch: 25 },
-    { wch: 30 },
-    { wch: 18 },
-    { wch: 14 },
-    { wch: 24 },
-  ];
+  sheet['!cols'] = headers.map((header, i) => ({
+  wch: i === 0
+    ? 36
+    : i === 1
+      ? 16
+      : Math.max(18, header.length + 2)
+  }));
 
   // Mescla o título da linha 1.
   sheet['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: headers.length - 1 } }];
@@ -21471,6 +21586,9 @@ function buildFinalTableWorkbookBuffer(finalRows: any[], titulo: string) {
     for (let c = 0; c < headers.length; c += 1) {
       const cellRef = XLSX.utils.encode_cell({ r: excelRowIndex, c });
       if (!sheet[cellRef]) continue;
+      if (headers[c] === '% TABELA PIX') {
+          sheet[cellRef].z = '0.00%';
+        }
 
       sheet[cellRef].s = {
         fill: row.changed ? { fgColor: { rgb: 'FFF2CC' } } : undefined,
@@ -21497,6 +21615,11 @@ function buildFinalTableHtml(finalRows: any[]) {
     'TRADE IN DESC. AUTOMATICO',
     'BOGO / CASH BACK DESC. MANUAL',
     'SIP DESC. MANUAL',
+
+    ...(finalRows.some(r => r.calculoVersao === 2)
+      ? ['DESCONTOS GERAIS', '% TABELA PIX']
+      : []),
+
     'PREÇO FINAL',
     'PREÇO PARCELAMENTO 18x',
   ];
@@ -21508,7 +21631,14 @@ function buildFinalTableHtml(finalRows: any[]) {
 
     const cells = headers.map((header) => {
       const value = row.excel[header];
-      const display = moneyHeaders.has(header) ? formatMoneyBR(value) : escapeHtml(value);
+      const display =
+      header === '% TABELA PIX'
+        ? value == null
+          ? '—'
+          : (Number(value) * 100).toFixed(2) + '%'
+        : moneyHeaders.has(header)
+          ? formatMoneyBR(value)
+          : escapeHtml(value);
       const align = moneyHeaders.has(header) ? 'right' : 'left';
 
       return `<td style="border:1px solid #d9e2f3;padding:7px 9px;text-align:${align};background:${bg};font-size:12px;">${display}</td>`;
@@ -21701,6 +21831,13 @@ app.get('/api/comparativos/fluxo/:id/final-table-preview', async (req, res) => {
         descTradeIn: row.descTradeIn,
         descBogo: row.descBogo,
         descSip: row.descSip,
+
+        ...(row.calculoVersao === 2 ? {
+          calculoVersao: 2,
+          percentualPix: row.percentualPix,
+          descontoGeral: row.descontoGeral
+        } : {}),
+
         precoFinal: row.precoFinal,
         preco18x: row.preco18x,
         changed: row.changed,
@@ -21893,8 +22030,25 @@ app.post('/api/comparativos/fluxo', async (req, res) => {
         String(criadoPorNome || '').trim(),
         String(enviadoPara || 'Sr Rufino').trim(),
         JSON.stringify(payload || {}),
-        JSON.stringify(Array.isArray(comOfertas) ? comOfertas : []),
-        JSON.stringify(Array.isArray(semOfertas) ? semOfertas : []),
+        JSON.stringify(
+        Array.isArray(comOfertas)
+          ? comOfertas.map((r: any) =>
+              r?.calculoVersao === 2
+                ? calcularComparativo(r)
+                : r
+            )
+          : []
+      ),
+
+      JSON.stringify(
+        Array.isArray(semOfertas)
+          ? semOfertas.map((r: any) =>
+              r?.calculoVersao === 2
+                ? calcularComparativo(r)
+                : r
+            )
+          : []
+      ),
         now,
         now,
         now,
@@ -22022,7 +22176,31 @@ app.get('/api/comparativos/fluxo/:id', async (req, res) => {
 // Marcar como respondido
 // Somente CEO deve chamar pelo frontend
 // =======================================================
-app.put('/api/comparativos/fluxo/:id/respondido', async (req, res) => {
+// Autoriza aprovação apenas com a sessão já emitida no login por senha.
+async function requireComparativoApprover(req: Request, res: Response, next: express.NextFunction) {
+  try {
+    const token = String(req.header('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+    const uid = readMetasToken(token);
+    const actor = uid ? await prisma.user.findUnique({ where: { id: uid } }) : null;
+    if (!actor || verifyMetasToken(token, actor.password) !== uid ||
+        String(actor.status || '').toLowerCase() !== 'active') {
+      return res.status(401).json({ success: false, error: 'Sessão inválida. Saia e entre novamente.' });
+    }
+    const role = String(actor.role || '').trim().toUpperCase();
+    if (isSamsungAnalyst(actor) || !(actor.isAdmin || role === 'CEO' || role === 'MASTER')) {
+      return res.status(403).json({ success: false, error: 'Perfil sem autorização para analisar/decidir comparativos.' });
+    }
+    const supplied = String(req.body?.userId || '').trim();
+    if (supplied && supplied !== uid) return res.status(403).json({ success: false, error: 'Identidade divergente.' });
+    req.body = { ...(req.body || {}), userId: uid };
+    next();
+  } catch (error) {
+    console.warn('[Comparativo] falha na autorização:', error);
+    return res.status(500).json({ success: false, error: 'Falha na autorização do comparativo.' });
+  }
+}
+
+app.put('/api/comparativos/fluxo/:id/respondido', requireComparativoApprover, async (req, res) => {
   await ensureComparativosFluxoTable();
 
   const now = new Date().toISOString();
@@ -22089,7 +22267,7 @@ app.put('/api/comparativos/fluxo/:id/respondido', async (req, res) => {
 // Devolver comparativo com motivo
 // Somente CEO deve chamar pelo frontend
 // =======================================================
-app.put('/api/comparativos/fluxo/:id/devolver', async (req, res) => {
+app.put('/api/comparativos/fluxo/:id/devolver', requireComparativoApprover, async (req, res) => {
   await ensureComparativosFluxoTable();
 
   const motivo = String(req.body?.motivo || '').trim();
@@ -22165,7 +22343,7 @@ app.put('/api/comparativos/fluxo/:id/devolver', async (req, res) => {
 // Atualizar status do comparativo e salvar payload editado
 // Usado pela tela de análise do Rufino
 // =======================================================
-app.put('/api/comparativos/fluxo/:id/status', async (req, res) => {
+app.put('/api/comparativos/fluxo/:id/status', requireComparativoApprover, async (req, res) => {
   await ensureComparativosFluxoTable();
 
   const status = String(req.body?.status || '').trim().toUpperCase();

@@ -3,6 +3,7 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Bot, FileSpreadsheet, Link2, Search, UploadCloud, X } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import * as XLSX from 'xlsx';
+import { calcularComparativo, targetKeys, type ComparativoNovosCampos } from '../utils/comparativoCalculos';
 import OnlinePricesAgent, { type OnlineMarketComparison } from './OnlinePricesAgent';
 
 // Vite + pdfjs-dist v5: usar workerPort evita o erro:
@@ -53,7 +54,7 @@ type PriceRow = {
   ofertaAtual: number;
 };
 
-type PriceGuideRow = {
+type PriceGuideRow = ComparativoNovosCampos & {
   descricao: string;
   referencia: string;
   precoSamsung: number;
@@ -84,7 +85,7 @@ type SaleAgg = {
   quantidade: number;
 };
 
-type ComparativoKind = 'REBATE_TRADEIN' | 'BOGO' | 'SIP';
+type ComparativoKind = 'TODAS' | 'REBATE_TRADEIN' | 'BOGO' | 'SIP';
 type ComparativoTab =
   | 'com_ofertas'
   | 'online_com_ofertas'
@@ -92,7 +93,6 @@ type ComparativoTab =
   | 'online_sem_ofertas'
   | 'online_total';
 type EditableDiscountField = 'totalDescontoTelecel' | 'descontoRebate' | 'descontoTradeIn' | 'descontoBogo' | 'descontoSip' | 'descontoGeral';
-type EditablePriceField = 'priceRebate' | 'priceTradeIn' | 'priceBogo' | 'priceSip';
 
 type PendingComparativoData = {
   pdfItems: PdfItem[];
@@ -104,7 +104,7 @@ type PendingComparativoData = {
 };
 
 
-type LinhaTabela = {
+type LinhaTabela = ComparativoNovosCampos & {
   rowKey: string;
   hasOferta: boolean;
   isSelected: boolean;
@@ -150,32 +150,12 @@ const formatMoney = (value: number | null | undefined) => {
   return n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 };
 
-const formatSignedMoney = (value: number | null | undefined) => {
-  if (value === null || value === undefined || !Number.isFinite(value)) return '-';
-
-  const absolute = Math.abs(value).toLocaleString('pt-BR', {
-    style: 'currency',
-    currency: 'BRL',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-
-  if (Math.abs(value) < 0.005) return absolute;
-  return `${value > 0 ? '+' : '-'} ${absolute}`;
-};
-
 const formatNumber = (value: number | null | undefined) =>
   Number(value || 0).toLocaleString('pt-BR');
 
 const formatPercent = (value: number | null | undefined) => {
   if (value === null || value === undefined || !Number.isFinite(value)) return '-';
   return `${(value * 100).toFixed(2).replace('.', ',')}%`;
-};
-
-const formatEditableNumber = (value: number | null | undefined) => {
-  const n = Number(value || 0);
-  if (!n) return '';
-  return String(n).replace('.', ',');
 };
 
 const normalizeLine = (value: string) =>
@@ -427,14 +407,10 @@ const getCurrentUserId = () => {
 
 const getCurrentMonthRange = () => {
   const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-
-  return {
-    startDate: `${y}-${m}-01`,
-    endDate: `${y}-${m}-${d}`,
-  };
+  const start = new Date(now.getFullYear(), now.getMonth()-1, 1);
+  start.setDate(Math.min(now.getDate(), new Date(now.getFullYear(), now.getMonth(), 0).getDate()));
+  const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  return { startDate: iso(start), endDate: iso(now) };
 };
 
 const API_BASE_URL = (import.meta.env.VITE_API_URL || 'https://telefluxo-aplicacao.onrender.com').replace(/\/$/, '');
@@ -679,6 +655,7 @@ const buildPriceGuideMap = (rows: any[]) => {
 
     const precoSamsung = toNumber(
       getCandidate(row, [
+        'PREÇO SAMSUNG TABELA ORIGINAL',
         'PREÇO SSG',
         'PRECO SSG',
         'PREÇO SAMSUNG',
@@ -688,6 +665,10 @@ const buildPriceGuideMap = (rows: any[]) => {
       ])
     );
 
+    const newGuide = Object.keys(row).some(k=>['PREÇO SAMSUNG (PRICE LIST)','PREÇO SAMSUNG (VARIÁVEL)','% TABELA PIX'].map(normalizeHeader).includes(normalizeHeader(k)));
+    const precoSamsungPriceList = toNumber(getCandidate(row, ['PREÇO SAMSUNG (PRICE LIST)', 'PREÇO SAMSUNG (VARIÁVEL)', 'PRICE LIST']));
+    const pixRaw = getCandidate(row, ['% TABELA PIX']);
+    const percentualPix = typeof pixRaw === 'number' ? (pixRaw > 1 ? pixRaw / 100 : pixRaw) : toNumber(pixRaw) / 100;
     const descontoTelecel = toNumber(
       getCandidate(row, [
         'DESC. TELECEL',
@@ -698,7 +679,7 @@ const buildPriceGuideMap = (rows: any[]) => {
         // Fallback pela estrutura atual da planilha: a coluna de
         // DESC. TELECEL vem logo após PREÇO SSG. O cabeçalho sempre
         // tem prioridade; a letra fica apenas como salvaguarda.
-        '__colE',
+        ...(!newGuide ? ['__colE'] : []),
       ])
     );
 
@@ -706,7 +687,7 @@ const buildPriceGuideMap = (rows: any[]) => {
       getCandidate(row, [
         'REBATE',
         'DESCONTO REBATE',
-        '__colF',
+        ...(!newGuide ? ['__colF'] : []),
       ])
     );
 
@@ -714,7 +695,7 @@ const buildPriceGuideMap = (rows: any[]) => {
       getCandidate(row, [
         'TRADE IN',
         'DESCONTO TRADE IN',
-        '__colG',
+        ...(!newGuide ? ['__colG'] : []),
       ])
     );
 
@@ -722,7 +703,7 @@ const buildPriceGuideMap = (rows: any[]) => {
       getCandidate(row, [
         'BOGO',
         'DESCONTO BOGO',
-        '__colH',
+        ...(!newGuide ? ['__colH'] : []),
       ])
     );
 
@@ -730,7 +711,7 @@ const buildPriceGuideMap = (rows: any[]) => {
       getCandidate(row, [
         'SIP',
         'DESCONTO SIP',
-        '__colI',
+        ...(!newGuide ? ['__colI'] : []),
       ])
     );
 
@@ -739,7 +720,7 @@ const buildPriceGuideMap = (rows: any[]) => {
         'PRICE REBATE',
         'PREÇO REBATE',
         'PRECO REBATE',
-        '__colAE',
+        ...(!newGuide ? ['__colAE'] : []),
       ])
     );
 
@@ -748,7 +729,7 @@ const buildPriceGuideMap = (rows: any[]) => {
         'PRICE TRADE IN',
         'PREÇO TRADE IN',
         'PRECO TRADE IN',
-        '__colAF',
+        ...(!newGuide ? ['__colAF'] : []),
       ])
     );
 
@@ -757,7 +738,7 @@ const buildPriceGuideMap = (rows: any[]) => {
         'PRICE BOGO',
         'PREÇO BOGO',
         'PRECO BOGO',
-        '__colAG',
+        ...(!newGuide ? ['__colAG'] : []),
       ])
     );
 
@@ -766,7 +747,7 @@ const buildPriceGuideMap = (rows: any[]) => {
         'PRICE SIP',
         'PREÇO SIP',
         'PRECO SIP',
-        '__colAH',
+        ...(!newGuide ? ['__colAH'] : []),
       ])
     );
 
@@ -777,7 +758,7 @@ const buildPriceGuideMap = (rows: any[]) => {
         'OFERTA ATUAL',
         'PREÇO ATUAL',
         'PRECO ATUAL',
-        '__colJ',
+        ...(!newGuide ? ['__colJ'] : []),
       ])
     );
 
@@ -785,6 +766,9 @@ const buildPriceGuideMap = (rows: any[]) => {
       descricao,
       referencia,
       precoSamsung,
+      precoSamsungPriceList: precoSamsungPriceList || precoSamsung,
+      origemPriceList: precoSamsungPriceList > 0 ? "Guia de preços" : "Fallback Samsung original",
+      percentualPix,
       descontoTelecel,
       descontoRebate,
       descontoTradeIn,
@@ -805,26 +789,6 @@ const buildPriceGuideMap = (rows: any[]) => {
   });
 
   return { byDesc, byVariant, byRef, rows: allRows };
-};
-
-const extractFieldFromLines = (lines: string[], label: string) => {
-  const lowerLabel = label.toLowerCase();
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = normalizeLine(lines[i]);
-    if (!line.toLowerCase().startsWith(lowerLabel)) continue;
-
-    const valueFromSameLine = normalizeLine(line.replace(new RegExp(`^${label}\\s*:?\\s*`, 'i'), ''));
-    if (valueFromSameLine) return valueFromSameLine;
-
-    for (let j = i + 1; j < lines.length; j++) {
-      const nextLine = normalizeLine(lines[j]);
-      if (!nextLine || nextLine === ':') continue;
-      return nextLine;
-    }
-  }
-
-  return '';
 };
 
 const extractTitleFromLines = (lines: string[]) => {
@@ -1107,16 +1071,6 @@ const buildPriceMap = (rows: any[]) => {
   return { byDesc, byVariant, byRef };
 };
 
-const margin = (price: number, cost: number) => {
-  if (!price || price <= 0) return null;
-  return (price - cost) / price;
-};
-
-const floorMoney = (value: number) => {
-  const n = Number(value || 0);
-  return Number.isFinite(n) ? Math.floor(n) : 0;
-};
-
 type DiscountProductType =
   | 'COMPUTER'
   | 'SMART PHONE'
@@ -1200,7 +1154,7 @@ const MIN_COLUMN_WIDTH = 54;
 const MAX_COLUMN_WIDTH = 640;
 
 const DEFAULT_COLUMN_WIDTHS: Record<string, number> = {
-  descricao: 260,
+  descricao: 265, categoria: 120, referencia: 105, precoSamsungPriceList: 120, percentualPix: 85, precoRebateSamsung: 118, margemEstoqueVariavel: 112, margemCustoPriceList: 120, custoTotalEstoque: 128, tipoPromocao: 200, totalTarget: 105, totalPrice: 112, sugestaoSsg: 110, onlineMaisBarato: 120,
   precoSamsung: 92,
   precoTelecel: 92,
   totalDescontoTelecel: 106,
@@ -1241,35 +1195,58 @@ const DISCOUNT_COLUMN_OPTIONS: Array<{ key: EditableDiscountField; label: string
   { key: 'descontoGeral', label: 'Descontos Gerais' },
 ];
 
-const DISCOUNT_FIELD_LABELS: Record<EditableDiscountField, string> = DISCOUNT_COLUMN_OPTIONS.reduce(
-  (acc, item) => ({ ...acc, [item.key]: item.label }),
-  {} as Record<EditableDiscountField, string>
-);
-
-const getVisibleColumnKeys = (
-  showDiscountDetails: boolean,
-  visibleDiscountFields: EditableDiscountField[],
-  showPriceDetails: boolean,
-  showOfferDetails: boolean
-) => [
-  'descricao',
-  'precoSamsung',
-  'precoTelecel',
-  ...(showDiscountDetails && visibleDiscountFields.length ? visibleDiscountFields : ['descontoCollapsed']),
-  'totalDesconto',
-  'precoPromocional',
-  'qtdEstoque',
-  'custoMedioEstoque',
-  'margemEstoque',
-  'novoCustoMedio',
-  'margemPrice',
-  'qtdVendida',
-  ...(showPriceDetails
-    ? ['priceRebate', 'priceTradeIn', 'priceBogo', 'priceSip']
-    : ['priceCollapsed']),
-  ...(showOfferDetails ? ['ofertaAtual', 'status'] : ['ofertaCollapsed']),
-  'differenceCheapest',
-];
+// Paleta extraída da aba COMPARATIVO do NOVO COMPARATIVO.xlsb (cabeçalho e células).
+type ComparativoColumnColors = { header: string; body?: string; headerText?: string; bodyText?: string };
+const COMPARATIVO_COLUMN_COLORS: Record<string, ComparativoColumnColors> = {
+  descricao: { header: '#D9D9D9' },
+  categoria: { header: '#D9D9D9', bodyText: '#C00000' },
+  referencia: { header: '#D9D9D9' },
+  precoSamsung: { header: '#D9D9D9' },
+  precoSamsungPriceList: { header: '#4F81BD', headerText: '#FFFFFF' },
+  percentualPix: { header: '#FDE9D9', body: '#FDE9D9', headerText: '#C0504D' },
+  precoTelecel: { header: '#CCFFCC', body: '#CCFFCC' },
+  totalDescontoTelecel: { header: '#CCFFCC', body: '#CCFFCC', bodyText: '#C00000' },
+  precoRebateSamsung: { header: '#D9D9D9' },
+  descontoRebate: { header: '#99CCFF', body: '#99CCFF' },
+  descontoTradeIn: { header: '#99CCFF', body: '#99CCFF' },
+  descontoBogo: { header: '#99CCFF', body: '#99CCFF' },
+  descontoSip: { header: '#99CCFF', body: '#99CCFF' },
+  descontoGeral: { header: '#99CCFF', body: '#99CCFF' },
+  totalDesconto: { header: '#FFFFCC', body: '#FFFFCC', bodyText: '#C00000' },
+  precoPromocional: { header: '#FFFFCC', body: '#FFFFCC', bodyText: '#C00000' },
+  tipoPromocao: { header: '#99CCFF', body: '#FFCC00' },
+  margemEstoqueVariavel: { header: '#4F81BD', headerText: '#FFFFFF' },
+  novoCustoMedio: { header: '#FFFF99' },
+  margemPrice: { header: '#FFFF99' },
+  margemCustoPriceList: { header: '#4F81BD', headerText: '#FFFFFF' },
+  targetRebate: { header: '#FBD4B4' },
+  disponivelRebate: { header: '#FBD4B4', headerText: '#C00000' },
+  targetTradeIn: { header: '#B6DDE8' },
+  disponivelTradeIn: { header: '#B6DDE8', headerText: '#C00000' },
+  targetBogo: { header: '#CCC0D9' },
+  disponivelBogo: { header: '#CCC0D9' },
+  targetSip: { header: '#FFCC00' },
+  disponivelSip: { header: '#FFCC00' },
+  totalTarget: { header: '#FFCC00' },
+  qtdVendida: { header: '#003366', headerText: '#FFFFFF', bodyText: '#0000FF' },
+  priceRebate: { header: '#EBF1DE' },
+  priceTradeIn: { header: '#EBF1DE' },
+  priceBogo: { header: '#EBF1DE' },
+  priceSip: { header: '#EBF1DE' },
+  totalPrice: { header: '#EBF1DE' },
+  ofertaAtual: { header: '#92D050' },
+  status: { header: '#D9D9D9', bodyText: '#0000FF' },
+  sugestaoSsg: { header: '#92D050' },
+  onlineMaisBarato: { header: '#F79646' },
+  differenceCheapest: { header: '#F79646' },
+};
+const COMPARATIVO_GROUP_COLORS: Record<string, string> = {
+  Produto: '#D9D9D9', Preços: '#D9D9D9', Descontos: '#99CCFF',
+  Promoção: '#FFFFCC', 'Estoque e margens': '#D9D9D9', Targets: '#FBD4B4',
+  Investimentos: '#EBF1DE', Oferta: '#92D050', Mercado: '#F79646',
+};
+const getComparativoColumnColors = (key: string): ComparativoColumnColors =>
+  COMPARATIVO_COLUMN_COLORS[key] || { header: '#D9D9D9' };
 
 const floorMoneyToTen = (value: number) => {
   if (!Number.isFinite(value) || value <= 0) return 0;
@@ -1288,77 +1265,7 @@ const calculateDiscountFromPrice = (priceValue: number, formulaFactor: number) =
   return floorMoneyToTen((price / factor) * 100);
 };
 
-const recalculateRow = (row: LinhaTabela): LinhaTabela => {
-  // Mantém a regra verdadeira mesmo quando o usuário edita o desconto Telecel:
-  // Preço Telecel = Preço Samsung - Desconto Telecel.
-  const precoTelecel =
-    row.precoSamsung > 0
-      ? Math.max(row.precoSamsung - row.totalDescontoTelecel, 0)
-      : row.precoTelecel;
-
-  const totalDescontoBruto =
-    row.totalDescontoTelecel +
-    row.descontoRebate +
-    row.descontoTradeIn +
-    row.descontoBogo +
-    row.descontoSip +
-    row.descontoGeral;
-
-  // Regra operacional: o total desconto aparece sem centavos.
-  // Ex.: R$ 2.218,58 vira R$ 2.218,00.
-  const totalDesconto = floorMoney(totalDescontoBruto);
-
-  // Coluna N do comparativo: PREÇO PROMOCIONAL (TELECEL + SAMSUNG)
-  // O preço promocional usa o total desconto já sem centavos.
-  const precoPromocional = row.precoSamsung > 0 ? Math.max(row.precoSamsung - totalDesconto, 0) : 0;
-
-  // Coluna T do comparativo: NOVO CUSTO MÉDIO ESTOQUE (PRICE).
-  // PRICE é receita/verba recuperada: reduz o custo efetivo da operação,
-  // mas NÃO altera preço promocional nem qualquer coluna de desconto.
-  const novoCustoMedioBruto =
-    row.custoMedioEstoque -
-    row.priceRebate -
-    row.priceTradeIn -
-    row.priceBogo -
-    row.priceSip;
-
-  const novoCustoMedio = Number.isFinite(novoCustoMedioBruto) ? novoCustoMedioBruto : null;
-  // Margem do estoque atual: usa o preço de tabela Telecel antes dos
-  // investimentos Samsung. Fórmula: 1 - (custo médio / preço Telecel).
-  const margemEstoque =
-    precoTelecel > 0
-      ? 1 - row.custoMedioEstoque / precoTelecel
-      : null;
-
-  // Fórmula fiel ao Excel (anexo):
-  // MARGEM PRICE = 100% - (NOVO CUSTO MÉDIO ESTOQUE / PREÇO PROMOCIONAL).
-  // Logo, aumentando PRICE -> novo custo médio cai -> Margem Price aumenta.
-  const margemPrice =
-    precoPromocional > 0 && novoCustoMedio !== null
-      ? 1 - novoCustoMedio / precoPromocional
-      : null;
-
-  let status = row.status || '-';
-  if (row.ofertaAtual > 0 && precoPromocional > 0) {
-    // STATUS compara o NOVO comparativo com a oferta/preço atual.
-    // MENOR = o novo preço promocional ficou abaixo do preço atual.
-    // MAIOR = o novo preço promocional ficou acima do preço atual.
-    if (precoPromocional < row.ofertaAtual) status = 'MENOR';
-    else if (precoPromocional > row.ofertaAtual) status = 'MAIOR';
-    else status = 'IGUAL';
-  }
-
-  return {
-    ...row,
-    precoTelecel,
-    totalDesconto,
-    precoPromocional,
-    novoCustoMedio,
-    margemEstoque,
-    margemPrice,
-    status,
-  };
-};
+const recalculateRow = (row: LinhaTabela): LinhaTabela => calcularComparativo(row);
 
 const getCampaignText = (item: PdfItem) =>
   normalizeDesc(`${item.tipoCampanha || ''} ${item.campanha || ''} ${item.arquivo || ''} ${item.refCampanha || ''} ${item.modeloPdf || ''}`);
@@ -1386,6 +1293,7 @@ const getCampaignPriceFields = (item: PdfItem) => {
 };
 
 const getComparativoKindLabel = (kind: ComparativoKind) => {
+  if (kind === 'TODAS') return 'Todas as campanhas';
   if (kind === 'REBATE_TRADEIN') return 'Rebate e Trade In';
   if (kind === 'BOGO') return 'Bogo';
   return 'SIP';
@@ -1433,6 +1341,7 @@ const mergeDuplicateRowsByModel = (inputRows: LinhaTabela[]) => {
       // Mantém uma única linha por aparelho, sem somar estoque/venda repetida.
       // Se alguma fonte vier zerada em uma linha e preenchida em outra, aproveita o valor preenchido.
       precoSamsung: current.precoSamsung || row.precoSamsung,
+      ...Object.fromEntries(targetKeys.map(k => [k, k.startsWith("disponivel") ? (current[k] == null || row[k] == null ? null : current[k]! + row[k]!) : (current[k] || 0) + (row[k] || 0)])),
       precoTelecel: current.precoTelecel || row.precoTelecel,
       totalDescontoTelecel: current.totalDescontoTelecel || row.totalDescontoTelecel,
       descontoRebate: current.descontoRebate || row.descontoRebate,
@@ -1444,10 +1353,10 @@ const mergeDuplicateRowsByModel = (inputRows: LinhaTabela[]) => {
       custoTotalEstoque: current.custoTotalEstoque || row.custoTotalEstoque,
       custoMedioEstoque: current.custoMedioEstoque || row.custoMedioEstoque,
       qtdVendida: Math.max(current.qtdVendida || 0, row.qtdVendida || 0),
-      priceRebate: current.priceRebate || row.priceRebate,
-      priceTradeIn: current.priceTradeIn || row.priceTradeIn,
-      priceBogo: current.priceBogo || row.priceBogo,
-      priceSip: current.priceSip || row.priceSip,
+      priceRebate: current.priceRebate + row.priceRebate,
+      priceTradeIn: current.priceTradeIn + row.priceTradeIn,
+      priceBogo: current.priceBogo + row.priceBogo,
+      priceSip: current.priceSip + row.priceSip,
       verbaUnitaria: current.verbaUnitaria || row.verbaUnitaria,
       verbaTotal: current.verbaTotal || row.verbaTotal,
       ofertaAtual: current.ofertaAtual || row.ofertaAtual,
@@ -1459,87 +1368,6 @@ const mergeDuplicateRowsByModel = (inputRows: LinhaTabela[]) => {
 
   return Array.from(map.values());
 };
-
-const TruncateText = ({ value, className = '' }: { value: string; className?: string }) => (
-  <div className={`truncate ${className}`} title={value || '-'}>
-    {value || '-'}
-  </div>
-);
-
-type TableHeaderProps = {
-  children: React.ReactNode;
-  className?: string;
-  style?: React.CSSProperties;
-  onResizeStart?: (event: React.MouseEvent<HTMLDivElement>) => void;
-};
-
-const TableHeader = ({ children, className = '', style, onResizeStart }: TableHeaderProps) => (
-  <th
-    style={style}
-    className={`relative border-b border-r border-[#9fb3c8] px-1.5 py-1 text-center text-[9px] font-black uppercase tracking-[0.08em] text-slate-500 whitespace-normal select-none ${className}`}
-  >
-    <div
-      className={typeof children === 'string' ? 'min-w-0 truncate pr-2' : 'min-w-0 pr-2'}
-      title={typeof children === 'string' ? children : undefined}
-    >
-      {children}
-    </div>
-    {onResizeStart && (
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        title="Arraste para aumentar ou diminuir a coluna"
-        onMouseDown={onResizeStart}
-        onClick={(event) => event.stopPropagation()}
-        className="absolute right-0 top-0 z-50 h-full w-2 cursor-col-resize touch-none bg-transparent hover:bg-slate-400/30"
-      />
-    )}
-  </th>
-);
-
-const TableCell = ({
-  children,
-  className = '',
-  style,
-  ...tdProps
-}: React.TdHTMLAttributes<HTMLTableCellElement>) => (
-  <td
-    {...tdProps}
-    style={style}
-    className={`overflow-hidden border-b border-r border-[#b7c3cf] px-1 py-[3px] text-[10px] leading-4 text-slate-700 align-middle ${className}`}
-  >
-    {children}
-  </td>
-);
-
-const GroupHeader = ({ children, className = '', colSpan }: { children: React.ReactNode; className?: string; colSpan: number }) => (
-  <th
-    colSpan={colSpan}
-    className={`border-b border-r border-[#9fb3c8] px-1.5 py-1 text-center text-[9px] font-black uppercase tracking-[0.12em] whitespace-nowrap ${className}`}
-  >
-    {children}
-  </th>
-);
-
-const ToggleGroupButton = ({ open, label, onClick }: { open: boolean; label: string; onClick: () => void }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    className="inline-flex items-center justify-center gap-1 rounded-md border border-current/20 bg-white/75 px-1.5 py-[2px] text-[9px] font-black uppercase tracking-[0.08em] shadow-sm transition hover:bg-white"
-    title={open ? `Recolher ${label}` : `Abrir ${label}`}
-  >
-    <span className="text-[13px] leading-none">{open ? '−' : '+'}</span>
-    {label}
-  </button>
-);
-
-const HeaderStack = ({ top, bottom }: { top: string; bottom: string }) => (
-  <div className="flex min-h-[20px] flex-col items-center justify-center leading-[1.0]">
-    <span>{top}</span>
-    <span>{bottom}</span>
-  </div>
-);
-
 
 export default function ComparativosModule({ currentUser }: { currentUser?: any }) {
   const [showOnlinePricesModal, setShowOnlinePricesModal] = useState(false);
@@ -1557,22 +1385,16 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
     []
   );
   const [errorMsg, setErrorMsg] = useState('');
-  const [apiInfo, setApiInfo] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(false);
   const [isFileDragActive, setIsFileDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [showDiscountDetails, setShowDiscountDetails] = useState(true);
-  const [visibleDiscountFields, setVisibleDiscountFields] = useState<EditableDiscountField[]>([
-    'totalDescontoTelecel',
-    'descontoRebate',
-    'descontoTradeIn',
-    'descontoBogo',
-    'descontoSip',
-    'descontoGeral',
+  // Mantém a visibilidade inicial do comparativo anterior, agora por coluna.
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>(() => [
+    ...targetKeys, 'priceRebate', 'priceTradeIn', 'priceBogo', 'priceSip',
+    'ofertaAtual', 'status', 'sugestaoSsg',
   ]);
-  const [showPriceDetails, setShowPriceDetails] = useState(false);
-  const [showOfferDetails, setShowOfferDetails] = useState(false);
+  const [sortBy, setSortBy] = useState<{key:string;dir:number}|null>(null);
   const [showIgnoredRows, setShowIgnoredRows] = useState(false);
   const [draggedRowKey, setDraggedRowKey] = useState<string | null>(null);
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>(() => DEFAULT_COLUMN_WIDTHS);
@@ -1589,28 +1411,8 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
     return Math.max(320, Math.min(520, Math.round(window.innerHeight * 0.48)));
   });
 
-  const activeDiscountFields = useMemo(
-    () => DISCOUNT_COLUMN_OPTIONS.map((item) => item.key).filter((key) => visibleDiscountFields.includes(key)),
-    [visibleDiscountFields]
-  );
-
-  const allVisibleColumnKeys = useMemo(
-    () => getVisibleColumnKeys(showDiscountDetails, activeDiscountFields, showPriceDetails, showOfferDetails),
-    [showDiscountDetails, activeDiscountFields, showPriceDetails, showOfferDetails]
-  );
-
-  // O comparativo permanece sempre completo em uma única tabela, com rolagem horizontal.
-  const firstHalfOnly = false;
-  const secondHalfOnly = false;
-  const visibleColumnKeys = allVisibleColumnKeys;
-
   const getColumnWidth = (columnKey: string) =>
     clampColumnWidth(columnWidths[columnKey] || DEFAULT_COLUMN_WIDTHS[columnKey] || 96);
-
-  const totalTableWidth = useMemo(
-    () => visibleColumnKeys.reduce((total, key) => total + getColumnWidth(key), 0),
-    [visibleColumnKeys, columnWidths]
-  );
 
   const getColumnStyle = (columnKey: string): React.CSSProperties => {
     const width = getColumnWidth(columnKey);
@@ -1689,97 +1491,6 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
     window.addEventListener('mouseup', handleMouseUp);
   };
 
-  const renderResizableHeader = (columnKey: string, children: React.ReactNode, className = '') => (
-    <TableHeader
-      className={className}
-      style={getColumnStyle(columnKey)}
-      onResizeStart={(event) => startColumnResize(columnKey, event)}
-    >
-      {children}
-    </TableHeader>
-  );
-
-
-  const renderMoneyInput = (rowKey: string, field: EditableDiscountField, value: number) => (
-    <div className="comparativo-money-input relative w-full min-w-0 overflow-hidden rounded-[4px] border border-sky-200 bg-white/95 transition focus-within:border-sky-500 focus-within:bg-white">
-      <span className="pointer-events-none absolute left-1 top-1/2 z-10 -translate-y-1/2 text-[9px] font-black text-sky-700">R$</span>
-      <input
-        type="text"
-        inputMode="decimal"
-        value={formatEditableNumber(value)}
-        onChange={(event) => updateDiscountField(rowKey, field, event.target.value)}
-        onBlur={() => normalizeDiscountField(rowKey, field)}
-        className="block w-full min-w-0 rounded-[4px] bg-transparent py-[2px] pl-5 pr-1 text-right text-[10px] font-black text-slate-800 outline-none"
-        placeholder="0,00"
-      />
-    </div>
-  );
-
-  const renderDiscountCell = (row: LinhaTabela, field: EditableDiscountField) => {
-    const value = Number(row[field] || 0);
-    const cellBackground = field === 'totalDescontoTelecel' ? 'bg-[#edffed]' : 'bg-[#dff1ff]';
-
-    return (
-      <TableCell key={field} className={cellBackground} style={getColumnStyle(field)}>
-        {renderMoneyInput(row.rowKey, field, value)}
-      </TableCell>
-    );
-  };
-
-
-  const updatePriceField = (
-    rowKey: string,
-    field: EditablePriceField,
-    rawValue: string
-  ) => {
-    const value = toNumber(rawValue);
-
-    setRows((prevRows) =>
-      prevRows.map((row) => {
-        if (row.rowKey !== rowKey) return row;
-
-        // PRICE é verba/ganho da operação e NÃO é desconto ao cliente.
-        // Portanto, editar Price altera somente o novo custo médio e a Margem Price.
-        // O preço promocional e os campos de desconto permanecem inalterados.
-        return recalculateRow({
-          ...row,
-          [field]: value,
-        });
-      })
-    );
-  };
-
-  const renderPriceInput = (
-    row: LinhaTabela,
-    field: EditablePriceField
-  ) => (
-    <div className="relative w-full min-w-0 overflow-hidden rounded-[4px] border border-emerald-200 bg-white/95 transition focus-within:border-emerald-500 focus-within:ring-1 focus-within:ring-emerald-200">
-      <span className="pointer-events-none absolute left-1 top-1/2 -translate-y-1/2 text-[9px] font-black text-emerald-700">
-        R$
-      </span>
-      <input
-        type="text"
-        inputMode="decimal"
-        value={formatEditableNumber(Number(row[field] || 0))}
-        onChange={(event) => updatePriceField(row.rowKey, field, event.target.value)}
-        className="block w-full min-w-0 bg-transparent py-[2px] pl-5 pr-1 text-right text-[10px] font-black text-slate-800 outline-none"
-        placeholder="0,00"
-        title="Price editável - altera somente o novo custo médio e a Margem Price; não altera o preço promocional"
-      />
-    </div>
-  );
-
-  const toggleDiscountFieldVisibility = (field: EditableDiscountField) => {
-    setVisibleDiscountFields((current) => {
-      if (current.includes(field)) {
-        const next = current.filter((item) => item !== field);
-        return next.length ? next : current;
-      }
-
-      return [...current, field];
-    });
-  };
-
   const moveRowBefore = (sourceRowKey: string, targetRowKey: string) => {
     if (!sourceRowKey || !targetRowKey || sourceRowKey === targetRowKey) return;
 
@@ -1805,8 +1516,8 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
 
   const [pendingData, setPendingData] = useState<PendingComparativoData | null>(null);
   const [showCompareModal, setShowCompareModal] = useState(false);
-  const [compareKindDraft, setCompareKindDraft] = useState<ComparativoKind>('REBATE_TRADEIN');
-  const [selectedComparativoKind, setSelectedComparativoKind] = useState<ComparativoKind>('REBATE_TRADEIN');
+  const [compareKindDraft, setCompareKindDraft] = useState<ComparativoKind>('TODAS');
+  const [selectedComparativoKind, setSelectedComparativoKind] = useState<ComparativoKind>('TODAS');
   const [activeTab, setActiveTab] = useState<ComparativoTab>('com_ofertas');
   const [showFlowSendModal, setShowFlowSendModal] = useState(false);
   const [sendingToFlow, setSendingToFlow] = useState(false);
@@ -1827,38 +1538,6 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
     requestAnimationFrame(() => {
       syncingScrollRef.current = false;
     });
-  };
-
-  const updateDiscountField = (rowKey: string, field: EditableDiscountField, rawValue: string) => {
-    const value = toNumber(rawValue);
-
-    setRows((prevRows) =>
-      prevRows.map((row) => {
-        if (row.rowKey !== rowKey) return row;
-
-        return recalculateRow({
-          ...row,
-          [field]: value,
-        });
-      })
-    );
-  };
-
-  const normalizeDiscountField = (rowKey: string, field: EditableDiscountField) => {
-    // O desconto Telecel representa a diferença exata entre os dois preços.
-    // Os demais descontos são sempre fechados para baixo na dezena.
-    if (field === 'totalDescontoTelecel') return;
-
-    setRows((prevRows) =>
-      prevRows.map((row) =>
-        row.rowKey === rowKey
-          ? recalculateRow({
-              ...row,
-              [field]: floorMoneyToTen(Number(row[field] || 0)),
-            })
-          : row
-      )
-    );
   };
 
   const toggleRowSelected = (rowKey: string) => {
@@ -1937,9 +1616,9 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
       // quando encontramos o produto no priceGuide, não recalculamos o
       // desconto pela diferença entre preços.
       const totalDescontoTelecel = priceGuide
-        ? Math.max(Number(priceGuide.descontoTelecel || 0), 0)
+        ? Number(priceGuide.descontoTelecel || 0)
         : precoSamsung > 0 && precoTabelaTelecel > 0
-          ? Math.max(precoSamsung - precoTabelaTelecel, 0)
+          ? precoSamsung - precoTabelaTelecel
           : 0;
 
       // Regra do comparativo:
@@ -1995,6 +1674,22 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
         descricao: formatModelWithoutColor(resolvedDescription),
         referencia,
         precoSamsung,
+        precoSamsungPriceList: priceGuide?.precoSamsungPriceList || precoSamsung,
+        origemPriceList: priceGuide?.origemPriceList || "Fallback Samsung original",
+        percentualPix: priceGuide?.percentualPix || 0,
+        categoria: stock?.productType || "",
+        origemDados: "APIs e cartas PDF",
+        ...Object.fromEntries(targetKeys.map(k => [k, 0])),
+        ...(campaignItem ? {
+          targetRebate: hasRebateCampaign ? campaignItem.quantidadeCarta : 0,
+          targetTradeIn: hasTradeInCampaign ? campaignItem.quantidadeCarta : 0,
+          targetBogo: hasBogoCampaign ? campaignItem.quantidadeCarta : 0,
+          targetSip: hasSipCampaign ? campaignItem.quantidadeCarta : 0,
+          disponivelRebate: hasRebateCampaign ? null : 0,
+          disponivelTradeIn: hasTradeInCampaign ? null : 0,
+          disponivelBogo: hasBogoCampaign ? null : 0,
+          disponivelSip: hasSipCampaign ? null : 0,
+        } : {}),
         precoTelecel,
         totalDescontoTelecel,
         // Descontos e PRICE são independentes.
@@ -2033,7 +1728,15 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
       return recalculateRow(baseRow);
     };
 
-    const selectedPdfItems = data.pdfItems.filter((item) => getCampaignKind(item) === kind);
+    const uniqueCampaigns = new Map<string,PdfItem>();
+    for(const item of data.pdfItems) {
+      const detected = getCampaignKind(item);
+      if(detected && (kind === 'TODAS' || detected === kind)) {
+        const key=[item.refCampanha || item.campanha || item.arquivo,item.modeloPdf,item.inicio,item.termino,item.tipoCampanha,item.verbaUnitaria].join('|');
+        if(!uniqueCampaigns.has(key)) uniqueCampaigns.set(key,item);
+      }
+    }
+    const selectedPdfItems = [...uniqueCampaigns.values()];
 
     const offerRowsRaw: LinhaTabela[] = selectedPdfItems.map((item, index) => {
       const basicModel = normalizeBasicModel(item.modeloPdf);
@@ -2125,21 +1828,17 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
       a.descricao.localeCompare(b.descricao, 'pt-BR')
     );
 
-    return {
-      finalRows,
-      apiInfoText:
-        `Google Sheets: ${traducaoMap.size} modelos · Cartas: ${selectedPdfItems.length} itens · Guia preços: ${priceGuideMap.byDesc.size + priceGuideMap.byVariant.size} chaves · Estoque: ${stockMap.size} variantes · Vendas mês: ${salesMap.byVariant.size} variantes · Preços sistema: ${priceMap.byDesc.size + priceMap.byVariant.size} chaves`,
-    };
+    return { finalRows };
   };
 
   const applyComparativoKind = (kind: ComparativoKind) => {
     if (!pendingData) return;
 
-    const { finalRows, apiInfoText } = buildRowsForComparativo(pendingData, kind);
+    const { finalRows } = buildRowsForComparativo(pendingData, kind);
 
     setSelectedComparativoKind(kind);
     setRows(finalRows);
-    setApiInfo(apiInfoText);
+    setSortBy(null);
     setActiveTab('com_ofertas');
     setShowCompareModal(false);
   };
@@ -2150,7 +1849,7 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
       setErrorMsg('Envie ao menos um arquivo PDF.');
       return;
     }
-    setLoading(true); setErrorMsg(''); setApiInfo(''); setRows([]);
+    setLoading(true); setErrorMsg(''); setRows([]); setOnlineMarketComparison({});setOnlineSnapshotReady(false);
     try {
       const pdfItems = (await Promise.all(pdfFiles.map((file) => parseCampaignFromPdf(file)))).flat();
       const { startDate, endDate } = getCurrentMonthRange();
@@ -2172,14 +1871,66 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
         priceGuideRows: Array.isArray(priceGuideResp.data) ? priceGuideResp.data : [],
         salesRows: Array.isArray(salesResp.data?.sales) ? salesResp.data.sales : [],
       };
-      setPendingData(nextPendingData); setCompareKindDraft('REBATE_TRADEIN'); setShowCompareModal(true);
-      setApiInfo(`Cartas lidas: ${pdfItems.length} itens. Escolha o tipo de comparativo para tratar.`);
+      setPendingData(nextPendingData); setCompareKindDraft('TODAS'); setShowCompareModal(true);
     } catch (error: any) {
       setErrorMsg(error?.message || 'Erro ao processar comparativo.');
     } finally {
       setLoading(false); setIsFileDragActive(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
+  };
+
+  const importWorkbook = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    event.target.value = '';
+    setLoading(true); setErrorMsg('');
+    try {
+      const book = XLSX.read(await file.arrayBuffer(), {type:'array', sheets:['COMPARATIVO','ONLINE TODOS OS MODELOS'], cellFormula:false});
+      const sheet = book.Sheets['COMPARATIVO'];
+      if (!sheet || !String(sheet['D3']?.v || '').toUpperCase().replace(/\s+/g,' ').includes('TABELA ORIGINAL') || !String(sheet['E3']?.v || '').toUpperCase().includes('PRICE LIST')) throw new Error('Use o NOVO COMPARATIVO com os cabeçalhos nas linhas 3 e 4.');
+      const marketSheet=book.Sheets['ONLINE TODOS OS MODELOS'];
+      const marketByDesc=new Map<string,number>();
+      if(marketSheet?.['!ref']) {
+        const end=XLSX.utils.decode_range(marketSheet['!ref']).e.r+1;
+        for(let r=4;r<=end;r++) {
+          const desc=marketSheet['A'+r]?.v;
+          const prices=['E','G','I','K','M','O'].map(c=>marketSheet[c+r]).filter(c=>c?.t==='n'&&c.v>0).map(c=>Number(c.v));
+          if(desc&&prices.length) marketByDesc.set(normalizeDesc(String(desc)),Math.min(...prices));
+        }
+      }
+      const out: LinhaTabela[]=[];
+      const max=XLSX.utils.decode_range(sheet['!ref']!).e.r+1;
+      let rejected=0;
+      for(let r=4;r<=max;r++){
+        const cell=(c:string)=>sheet[c+r];
+        const str=(c:string)=>cell(c)?.t==='s'?String(cell(c).v).trim():'';
+        const num=(c:string):number|null=>cell(c)?.t==='n'&&Number.isFinite(cell(c).v)?Number(cell(c).v):null;
+        const desc=str('B');
+        if(!desc||/^TOTAL(?: GERAL)?$/i.test(desc)) continue;
+        if(num('D')===null||num('D')!<=0){rejected++;continue;}
+        const val=(c:string)=>num(c)??0;
+        // Erros Excel em campos financeiros essenciais não são convertidos silenciosamente em zero.
+        if(['H','J','K','L','M','Q','R','AI','AJ','AK','AL'].some(c=>cell(c)?.t==='e')){rejected++;continue;}
+        const targets=Object.fromEntries(targetKeys.map((k,i)=>[k,num(['Y','Z','AA','AB','AC','AD','AE','AF'][i])]));
+        const row:LinhaTabela={
+          rowKey:'excel-'+r+'-'+normalizeDesc(desc), descricao:desc, referencia:str('C'), categoria:str('A'),
+          hasOferta:['J','K','L','M','AI','AJ','AK','AL'].some(c=>val(c)!==0), isSelected:val('Q')>0,
+          comparativoKind:null, precoSamsung:val('D'), precoSamsungPriceList:val('E')||val('D'), origemPriceList:num('E')?'Planilha COMPARATIVO':'Fallback Samsung original',
+          percentualPix:val('F'), precoTelecel:0,totalDescontoTelecel:val('H'), descontoRebate:val('J'), descontoTradeIn:val('K'), descontoBogo:val('L'), descontoSip:val('M'), descontoGeral:0,totalDesconto:0,precoPromocional:0,
+          tipoPromocao:str('P'), periodo:'',refCampanha:'',campanha:'',modeloPdf:'',basicModel:'',
+          qtdEstoque:val('Q'),custoTotalEstoque:val('R'),custoMedioEstoque:0,margemEstoque:null,novoCustoMedio:null,margemPrice:null,qtdVendida:val('AH'),
+          priceRebate:val('AI'),priceTradeIn:val('AJ'),priceBogo:val('AK'),priceSip:val('AL'),verbaUnitaria:0,verbaTotal:0,
+          ofertaAtual:val('AN'),sugestaoSsg:num('AP'),menorPrecoMercado:marketByDesc.get(normalizeDesc(desc))??null,
+          lojas:'-',status:'-',origemDados:'Excel: '+file.name,...targets,
+        };
+        out.push(recalculateRow(row));
+      }
+      if(!out.length) throw new Error('Nenhuma linha válida encontrada na aba COMPARATIVO.');
+      setRows(out);setPendingData(null);setOnlineMarketComparison({});setOnlineSnapshotReady(false);setActiveTab('com_ofertas');setSortBy(null);
+      if(rejected) setErrorMsg(`${rejected} linha(s) ignorada(s) por preço inválido ou erro em campos essenciais do Excel.`);
+    } catch(e:any) {setErrorMsg(e?.message||'Falha ao importar planilha.');}
+    finally {setLoading(false);}
   };
 
   const processFiles = async (event: React.ChangeEvent<HTMLInputElement>) =>
@@ -2237,44 +1988,6 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
 
   const offerRowsCount = useMemo(() => rows.filter((row) => row.hasOferta && row.isSelected).length, [rows]);
   const noOfferRowsCount = useMemo(() => rows.filter((row) => !row.hasOferta && row.isSelected).length, [rows]);
-  const ignoredRowsCount = useMemo(() => rows.filter((row) => !row.isSelected).length, [rows]);
-
-  const summary = useMemo(() => ({
-    campanhas: new Set(filteredRows.map((r) => r.refCampanha).filter(Boolean)).size,
-    modelos: filteredRows.length,
-    estoque: filteredRows.reduce((sum, r) => sum + r.qtdEstoque, 0),
-    vendida: filteredRows.reduce((sum, r) => sum + r.qtdVendida, 0),
-    verba: filteredRows.reduce((sum, r) => sum + r.verbaTotal, 0),
-  }), [filteredRows]);
-
-  // Linha TOTAL no rodapé, no estilo de uma planilha.
-  // Somamos valores monetários e quantidades; percentuais/status ficam sem soma,
-  // pois a soma desses campos não representa uma métrica válida.
-  const tableTotals = useMemo(() => ({
-    precoSamsung: filteredRows.reduce((sum, row) => sum + Number(row.precoSamsung || 0), 0),
-    precoTelecel: filteredRows.reduce((sum, row) => sum + Number(row.precoTelecel || 0), 0),
-    totalDescontoTelecel: filteredRows.reduce((sum, row) => sum + Number(row.totalDescontoTelecel || 0), 0),
-    descontoRebate: filteredRows.reduce((sum, row) => sum + Number(row.descontoRebate || 0), 0),
-    descontoTradeIn: filteredRows.reduce((sum, row) => sum + Number(row.descontoTradeIn || 0), 0),
-    descontoBogo: filteredRows.reduce((sum, row) => sum + Number(row.descontoBogo || 0), 0),
-    descontoSip: filteredRows.reduce((sum, row) => sum + Number(row.descontoSip || 0), 0),
-    descontoGeral: filteredRows.reduce((sum, row) => sum + Number(row.descontoGeral || 0), 0),
-    totalDesconto: filteredRows.reduce((sum, row) => sum + Number(row.totalDesconto || 0), 0),
-    precoPromocional: filteredRows.reduce((sum, row) => sum + Number(row.precoPromocional || 0), 0),
-    qtdEstoque: filteredRows.reduce((sum, row) => sum + Number(row.qtdEstoque || 0), 0),
-    custoMedioEstoque: filteredRows.reduce((sum, row) => sum + Number(row.custoMedioEstoque || 0), 0),
-    novoCustoMedio: filteredRows.reduce((sum, row) => sum + Number(row.novoCustoMedio || 0), 0),
-    qtdVendida: filteredRows.reduce((sum, row) => sum + Number(row.qtdVendida || 0), 0),
-    priceRebate: filteredRows.reduce((sum, row) => sum + Number(row.priceRebate || 0), 0),
-    priceTradeIn: filteredRows.reduce((sum, row) => sum + Number(row.priceTradeIn || 0), 0),
-    priceBogo: filteredRows.reduce((sum, row) => sum + Number(row.priceBogo || 0), 0),
-    priceSip: filteredRows.reduce((sum, row) => sum + Number(row.priceSip || 0), 0),
-    ofertaAtual: filteredRows.reduce((sum, row) => sum + Number(row.ofertaAtual || 0), 0),
-    differenceCheapest: filteredRows.reduce(
-      (sum, row) => sum + Number(onlineMarketComparison[row.rowKey]?.differenceToTelecel || 0),
-      0
-    ),
-  }), [filteredRows, onlineMarketComparison]);
 
 
   const onlineComparativoGroups = useMemo(() => {
@@ -2341,7 +2054,13 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
       .map((row) => ({
         'DESCRIÇÃO': row.descricao,
         'REFERENCIA': row.referencia,
-        'PREÇO SAMSUNG': row.precoSamsung,
+        'CATEGORIA': row.categoria,
+        'ORIGEM PRICE LIST': row.origemPriceList,
+        'ORIGEM DADOS': row.origemDados,
+        'PREÇO SAMSUNG TABELA ORIGINAL': row.precoSamsung,
+        'PREÇO SAMSUNG (PRICE LIST)': row.precoSamsungPriceList,
+        '% TABELA PIX': row.percentualPix,
+        'PREÇO REBATE SAMSUNG': row.precoRebateSamsung,
         'PREÇO TELECEL': row.precoTelecel,
         'TOTAL DESCONTO TELECEL': row.totalDescontoTelecel,
         'DESCONTO REBATE': row.descontoRebate,
@@ -2361,6 +2080,13 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
         'CUSTO TOTAL EM ESTOQUE': row.custoTotalEstoque,
         'CUSTO MÉDIO ESTOQUE': row.custoMedioEstoque,
         'MARGEM ESTOQUE': row.margemEstoque,
+        'MARGEM ESTOQUE (VARIÁVEL)': row.margemEstoqueVariavel,
+        'MARGEM CUSTO (PRICE LIST)': row.margemCustoPriceList,
+        ...Object.fromEntries(targetKeys.map((k,i)=>[['TARGET REBATE','TARGET DISPONÍVEL REBATE','TARGET TRADE IN','TARGET DISPONÍVEL TRADE IN','TARGET BOGO','TARGET DISPONÍVEL BOGO','TARGET SIP','TARGET DISPONÍVEL SIP'][i],row[k]??null])),
+        'TOTAL TARGET': row.totalTarget,
+        'TOTAL PRICE': row.totalPrice,
+        'SUGESTÃO SSG': row.sugestaoSsg,
+        'ONLINE MAIS BARATO': getValue(row,'onlineMaisBarato'),
         'NOVO CUSTO MÉDIO ESTOQUE (PRICE)': row.novoCustoMedio,
         'MARGEM PRICE': row.margemPrice,
         'QTD VENDIDA': row.qtdVendida,
@@ -2374,7 +2100,7 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
         'LOJAS': row.lojas,
         'STATUS': row.status,
         'LOJA MAIS BARATA': onlineMarketComparison[row.rowKey]?.storeName || '',
-        'DIFERENÇA P/ MAIS BARATA': onlineMarketComparison[row.rowKey]?.differenceToTelecel ?? null,
+        'DIFERENÇA P/ MAIS BARATA': getValue(row,'differenceCheapest'),
       }));
 
   const exportExcel = () => {
@@ -2395,6 +2121,7 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
       'Sem Ofertas'
     );
 
+    for(const name of workbook.SheetNames){ const ws=workbook.Sheets[name]; if(!ws?.['!ref']) continue; const range=XLSX.utils.decode_range(ws['!ref']); for(let c=range.s.c;c<=range.e.c;c++){ const header=String(ws[XLSX.utils.encode_cell({r:0,c})]?.v||''); if(header.includes('MARGEM')||header==='% TABELA PIX') for(let r=1;r<=range.e.r;r++){const cell=ws[XLSX.utils.encode_cell({r,c})];if(cell?.t==='n')cell.z='0.00%';}} ws['!autofilter']={ref:ws['!ref']}; }
     XLSX.writeFile(workbook, `comparativo_ofertas_${Date.now()}.xlsx`);
   };
 
@@ -2594,13 +2321,13 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
 
     const now = new Date();
     const dateLabel = now.toLocaleDateString('pt-BR');
-    setFlowTitleDraft(`${getComparativoKindLabel(selectedComparativoKind)} - ${dateLabel}`);
+    setFlowTitleDraft(`${pendingData ? getComparativoKindLabel(selectedComparativoKind) : 'Comparativo Samsung'} - ${dateLabel}`);
     setFlowSendMsg('');
     setShowFlowSendModal(true);
   };
 
   const sendSelectedComparativoToFlow = async () => {
-    const selectedRows = rows.filter((row) => row.isSelected);
+    const selectedRows = rows.filter((row) => row.isSelected).map(row => recalculateRow({...row,menorPrecoMercado:marketFor(row)}));
     const comOfertas = selectedRows.filter((row) => row.hasOferta);
     const semOfertas = selectedRows.filter((row) => !row.hasOferta);
     const activeUser = currentUser || getCurrentUserInfo();
@@ -2609,6 +2336,8 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
       setFlowSendMsg('Selecione pelo menos um produto para enviar.');
       return;
     }
+
+    if (selectedRows.some(row=>row.precoSamsung<=0||row.precoPromocional<=0)) {setFlowSendMsg('Corrija os preços não positivos dos produtos selecionados antes do envio.');return;}
 
     // Não envie um comparativo com dados Online incompletos sem avisar.
     // Se a base estiver temporariamente indisponível, o responsável pode optar
@@ -2623,7 +2352,7 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
     try {
       await postJsonToCandidates('/api/comparativos/fluxo', {
         titulo: flowTitleDraft || `${getComparativoKindLabel(selectedComparativoKind)} - ${new Date().toLocaleDateString('pt-BR')}`,
-        tipoComparativo: selectedComparativoKind,
+        tipoComparativo: pendingData ? selectedComparativoKind : 'COMPARATIVO_SAMSUNG_V2',
         criadoPorId: String(activeUser?.id || getCurrentUserId() || ''),
         criadoPorNome: String(activeUser?.name || activeUser?.nome || 'Usuário'),
         comOfertas,
@@ -2659,13 +2388,71 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
     }
   };
 
-  const visibleDiscountColumnsCount = showDiscountDetails ? Math.max(activeDiscountFields.length, 1) : 1;
-  const discountColSpan = visibleDiscountColumnsCount;
-  const priceColSpan = showPriceDetails ? 4 : 1;
-  const offerColSpan = showOfferDetails ? 2 : 1;
-  const totalTableCols = visibleColumnKeys.length;
+  const allColumns: Array<{key:string;label:string;group:string;kind:string;edit?:boolean}> = [
+    { key: 'descricao', label: 'Descrição', group: 'Produto', kind: 'text' },
+    { key: 'categoria', label: 'Categoria', group: 'Produto', kind: 'text' },
+    { key: 'referencia', label: 'Referência', group: 'Produto', kind: 'text' },
+    { key: 'precoSamsung', label: 'Samsung original', group: 'Preços', kind: 'money' },
+    { key: 'precoSamsungPriceList', label: 'Samsung Price List', group: 'Preços', kind: 'money', edit: true },
+    { key: 'percentualPix', label: '% tabela PIX', group: 'Preços', kind: 'pct', edit: true },
+    { key: 'precoTelecel', label: 'Preço Telecel', group: 'Preços', kind: 'money' },
+    { key: 'precoRebateSamsung', label: 'Preço rebate Samsung', group: 'Preços', kind: 'money' },
+    ...DISCOUNT_COLUMN_OPTIONS.map(c => ({ ...c, group: 'Descontos', kind: 'money', edit: true })),
+    { key: 'totalDesconto', label: 'Total desconto', group: 'Promoção', kind: 'money' },
+    { key: 'precoPromocional', label: 'Preço final', group: 'Promoção', kind: 'money' },
+    { key: 'tipoPromocao', label: 'Promoção / vigência', group: 'Promoção', kind: 'text' },
+    { key: 'qtdEstoque', label: 'Qtd. estoque', group: 'Estoque e margens', kind: 'qty' },
+    { key: 'custoTotalEstoque', label: 'Custo total estoque', group: 'Estoque e margens', kind: 'money' },
+    { key: 'custoMedioEstoque', label: 'Custo médio', group: 'Estoque e margens', kind: 'money' },
+    { key: 'margemEstoque', label: 'Margem estoque', group: 'Estoque e margens', kind: 'pct' },
+    { key: 'margemEstoqueVariavel', label: 'Margem estoque variável', group: 'Estoque e margens', kind: 'pct' },
+    { key: 'novoCustoMedio', label: 'Novo custo médio', group: 'Estoque e margens', kind: 'money' },
+    { key: 'margemPrice', label: 'Margem Price', group: 'Estoque e margens', kind: 'pct' },
+    { key: 'margemCustoPriceList', label: 'Margem custo Price List', group: 'Estoque e margens', kind: 'pct' },
+    ...targetKeys.map((key,i) => ({key,label: ['Target rebate','Disponível rebate','Target Trade In','Disponível Trade In','Target Bogo','Disponível Bogo','Target SIP','Disponível SIP'][i],group:'Targets',kind:'qty',edit:true})),
+    { key: 'totalTarget', label: 'Total target', group: 'Targets', kind:'qty' },
+    { key: 'qtdVendida', label: 'Qtd. vendida (1 mês)', group:'Targets', kind:'qty' },
+    ...['Rebate','TradeIn','Bogo','Sip'].map(v => ({key:'price'+v,label:'Price '+v,group:'Investimentos',kind:'money',edit:true})),
+    { key: 'totalPrice', label: 'Total Price', group: 'Investimentos', kind: 'money' },
+    {key:'ofertaAtual',label:'Oferta atual',group:'Oferta',kind:'money'}, {key:'status',label:'Status da oferta',group:'Oferta',kind:'text'}, {key:'sugestaoSsg',label:'Sugestão SSG',group:'Oferta',kind:'money',edit:true},
+    { key: 'onlineMaisBarato', label: 'Online mais barato', group: 'Mercado', kind:'money' },
+    { key: 'differenceCheapest', label: 'Dif. concorrente 12x', group: 'Mercado',kind:'money' },
+  ];
+  const columns = allColumns.filter(c => !hiddenColumns.includes(c.key));
+  const hiddenColumnItems = allColumns.filter(c => hiddenColumns.includes(c.key));
+  const hideColumn = (key: string) => setHiddenColumns(prev => prev.includes(key) ? prev : [...prev, key]);
+  const restoreColumn = (key: string) => setHiddenColumns(prev => prev.filter(item => item !== key));
+  const groups = columns.reduce<Array<{name:string;count:number}>>((out,c) => {
+    const last = out[out.length-1]; if(last?.name === c.group) last.count++; else out.push({name:c.group,count:1}); return out;
+  },[]);
+  const totalTableWidth = columns.reduce((sum,c) => sum + getColumnWidth(c.key),0);
   const tableWidthStyle = { width: totalTableWidth, minWidth: totalTableWidth };
-
+  const marketFor = (row: LinhaTabela) => {
+    const live = onlineMarketComparison[row.rowKey]?.marketPrice;
+    return typeof live === 'number' && live > 0 ? live : row.menorPrecoMercado ?? null;
+  };
+  const getValue = (row: LinhaTabela, key: string): unknown => {
+    const market = marketFor(row);
+    if (key === 'onlineMaisBarato') return market != null ? Math.min(market,row.precoPromocional) : null;
+    if (key === 'differenceCheapest') return market != null ? market-row.precoPromocional : null;
+    return row[key as keyof LinhaTabela];
+  };
+  const display = (value: unknown, kind: string) => value === null || value === undefined || value === '' ? '—' : kind === 'pct' ? formatPercent(Number(value)) : kind === 'qty' ? formatNumber(Number(value)) : kind === 'money' ? formatMoney(Number(value)) : String(value);
+  const updateValue = (rowKey: string, key: string, raw: string, kind: string) => {
+    const value = raw.trim() === '' ? null : Number(raw.includes(',') ? raw.replace(/\./g,'').replace(',', '.') : raw);
+    if(value !== null && !Number.isFinite(value)) return false;
+    if (kind === 'pct' && value !== null && (value < 0 || value > 100)) return false;
+    if (kind === 'qty' && value !== null && (!Number.isInteger(value) || value < 0)) return false;
+    if (key === 'precoSamsungPriceList' && (value === null || value <= 0)) return false;
+    setRows(prev => prev.map(row => row.rowKey === rowKey ? recalculateRow({...row,[key]: kind === 'pct' ? (value ?? 0)/100 : kind === 'qty' || key === 'sugestaoSsg' ? value : value ?? 0, ...(key === 'precoSamsungPriceList' ? {origemPriceList:'Edição manual'} : {})}) : row));
+    return true;
+  };
+  const sortedRows = [...filteredRows].sort((a,b) => {
+    if (!sortBy) return 0;
+    const va=getValue(a,sortBy.key), vb=getValue(b,sortBy.key);
+    if (va == null) return vb == null ? 0 : 1; if (vb == null) return -1;
+    return sortBy.dir*(typeof va === 'number' && typeof vb === 'number' ? va-vb : String(va).localeCompare(String(vb),'pt-BR'));
+  });
   return (
     <>
       <style>
@@ -2738,6 +2525,10 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
               </div>
 
 
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-900">
+                <FileSpreadsheet size={15}/> Importar novo Excel
+                <input type="file" accept=".xlsb,.xlsx,.xlsm" className="sr-only" onChange={importWorkbook} disabled={loading}/>
+              </label>
               <button
                 type="button"
                 onClick={exportLettersExcel}
@@ -2889,6 +2680,21 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
 
           {!isOnlineTab && (
             <>
+          {hiddenColumnItems.length > 0 && (
+            <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
+              {hiddenColumnItems.map(c => {
+                const colors = getComparativoColumnColors(c.key);
+                return <button key={c.key} type="button"
+                  title={'Restaurar coluna: ' + c.label}
+                  aria-label={'Restaurar coluna: ' + c.label}
+                  onClick={() => restoreColumn(c.key)}
+                  style={{ backgroundColor: colors.header, color: colors.headerText || '#003366' }}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2 py-1 text-[10px] font-semibold hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">
+                  <span aria-hidden="true" className="text-xs font-bold">+</span>{c.label}
+                </button>;
+              })}
+            </div>
+          )}
           <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
             <div
               ref={topScrollRef}
@@ -2909,405 +2715,53 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
                 maxHeight: 'calc(100vh - 180px)',
               }}
             >
-              <table style={tableWidthStyle} className="table-fixed border-separate border-spacing-0 border-l border-t border-[#9fb3c8] bg-white">
-                <colgroup>
-                  {visibleColumnKeys.map((columnKey) => (
-                    <col key={columnKey} style={getColumnStyle(columnKey)} />
-                  ))}
-                </colgroup>
-                <thead className="sticky top-0 z-30 shadow-[0_1px_0_0_rgba(226,232,240,1)]">
-                  <tr>
-                    <GroupHeader colSpan={1} className="sticky left-0 top-0 z-40 bg-white text-[#003366] shadow-[1px_0_0_0_rgba(148,163,184,0.55)]">
-                      Produto
-                    </GroupHeader>
-
-                    {!secondHalfOnly && (
-                      <>
-                        <GroupHeader colSpan={2} className="bg-white text-[#003366]">Preços</GroupHeader>
-                        <GroupHeader colSpan={discountColSpan} className="bg-[#dff1ff] text-[#003366]">
-                          <div className="flex min-w-0 flex-col items-center justify-center gap-1">
-                            <ToggleGroupButton
-                              open={showDiscountDetails}
-                              label="Descontos"
-                              onClick={() => setShowDiscountDetails((prev) => !prev)}
-                            />
-                            {showDiscountDetails && (
-                              <div className="flex max-w-full flex-wrap items-center justify-center gap-1">
-                                {DISCOUNT_COLUMN_OPTIONS.map((item) => {
-                                  const checked = visibleDiscountFields.includes(item.key);
-                                  return (
-                                    <button
-                                      key={item.key}
-                                      type="button"
-                                      onClick={() => toggleDiscountFieldVisibility(item.key)}
-                                      className={`rounded-full border px-2 py-0.5 text-[9px] font-black uppercase tracking-wide transition ${
-                                        checked
-                                          ? 'border-sky-500 bg-white text-sky-800 shadow-sm'
-                                          : 'border-slate-200 bg-slate-100 text-slate-400'
-                                      }`}
-                                      title={checked ? `Ocultar ${item.label}` : `Mostrar ${item.label}`}
-                                    >
-                                      {checked ? '−' : '+'} {item.label}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        </GroupHeader>
-                        <GroupHeader colSpan={2} className="bg-[#fff2cc] text-[#7f6000]">Preço Promo</GroupHeader>
-                      </>
-                    )}
-
-                    <GroupHeader colSpan={firstHalfOnly || secondHalfOnly ? 3 : 6} className="bg-white text-[#1f4e79]">Operação</GroupHeader>
-
-                    {!firstHalfOnly && (
-                      <>
-                        <GroupHeader colSpan={priceColSpan} className="bg-[#e2f0d9] text-[#003b8f]">
-                          <ToggleGroupButton
-                            open={showPriceDetails}
-                            label="Prices"
-                            onClick={() => setShowPriceDetails((prev) => !prev)}
-                          />
-                        </GroupHeader>
-                        <GroupHeader colSpan={offerColSpan} className="bg-[#92d050] text-[#003b8f]">
-                          <ToggleGroupButton
-                            open={showOfferDetails}
-                            label="Oferta"
-                            onClick={() => setShowOfferDetails((prev) => !prev)}
-                          />
-                        </GroupHeader>
-                        <GroupHeader colSpan={1} className="bg-[#fff2cc] text-[#7f6000]">
-                          Mercado
-                        </GroupHeader>
-                      </>
-                    )}
-                  </tr>
-                  <tr className="sticky top-[29px] z-30 bg-white">
-                    {renderResizableHeader('descricao', 'Descrição', 'sticky left-0 z-40 bg-white text-[#003366] shadow-[1px_0_0_0_rgba(148,163,184,0.55)]')}
-
-                    {!secondHalfOnly && (
-                      <>
-                        {renderResizableHeader('precoSamsung', <HeaderStack top="Preço" bottom="Samsung" />, 'bg-white text-[#003366]')}
-                        {renderResizableHeader('precoTelecel', <HeaderStack top="Preço" bottom="Telecel" />, 'bg-[#edffed] text-[#006100]')}
-
-                        {showDiscountDetails && activeDiscountFields.length > 0 ? (
-                          activeDiscountFields.map((field) =>
-                            renderResizableHeader(
-                              field,
-                              DISCOUNT_FIELD_LABELS[field].replace('Desc. ', '').includes(' ')
-                                ? <HeaderStack top={DISCOUNT_FIELD_LABELS[field].replace('Desc. ', '').split(' ')[0]} bottom={DISCOUNT_FIELD_LABELS[field].replace('Desc. ', '').split(' ').slice(1).join(' ') || 'Desconto'} />
-                                : DISCOUNT_FIELD_LABELS[field],
-                              field === 'totalDescontoTelecel'
-                                ? 'bg-[#edffed] text-[#006100]'
-                                : 'bg-[#dff1ff] text-[#003366]'
-                            )
-                          )
-                        ) : (
-                          renderResizableHeader('descontoCollapsed', '+ Descontos', 'bg-[#dff1ff] text-center text-[#003366]')
-                        )}
-                        {renderResizableHeader('totalDesconto', <HeaderStack top="Total" bottom="Desconto" />, 'bg-[#fff2cc] text-[#7f6000]')}
-                        {renderResizableHeader('precoPromocional', <HeaderStack top="Preço" bottom="Final" />, 'bg-emerald-200 text-[#c00000] border-x border-emerald-300 shadow-[inset_0_0_0_1px_rgba(16,185,129,0.16)]')}
-
-                        {renderResizableHeader('qtdEstoque', <HeaderStack top="Qtd" bottom="Est." />, 'bg-white text-right')}
-                        {renderResizableHeader('custoMedioEstoque', <HeaderStack top="Custo" bottom="Médio" />, 'bg-white text-right')}
-                        {renderResizableHeader('margemEstoque', <HeaderStack top="Margem" bottom="Est." />, 'bg-white text-right')}
-                      </>
-                    )}
-
-                    {!firstHalfOnly && (
-                      <>
-                        {renderResizableHeader('novoCustoMedio', <HeaderStack top="Novo Custo" bottom="Médio" />, 'bg-white text-right')}
-                        {renderResizableHeader('margemPrice', <HeaderStack top="Margem" bottom="Price" />, 'bg-white text-right')}
-                        {renderResizableHeader('qtdVendida', <HeaderStack top="Qtd" bottom="Vend." />, 'bg-white text-right')}
-
-                        {showPriceDetails ? (
-                          <>
-                            {renderResizableHeader('priceRebate', <HeaderStack top="Price" bottom="Rebate" />, 'bg-[#e2f0d9]')}
-                            {renderResizableHeader('priceTradeIn', <HeaderStack top="Price" bottom="Trade In" />, 'bg-[#e2f0d9]')}
-                            {renderResizableHeader('priceBogo', <HeaderStack top="Price" bottom="Bogo" />, 'bg-[#e2f0d9]')}
-                            {renderResizableHeader('priceSip', <HeaderStack top="Price" bottom="SIP" />, 'bg-[#e2f0d9]')}
-                          </>
-                        ) : (
-                          renderResizableHeader('priceCollapsed', '+', 'bg-[#e2f0d9] text-center')
-                        )}
-
-                        {showOfferDetails ? (
-                          <>
-                            {renderResizableHeader('ofertaAtual', <HeaderStack top="Oferta" bottom="Atual" />, 'bg-[#92d050] text-[#003b8f]')}
-                            {renderResizableHeader('status', 'Status', 'bg-[#92d050] text-[#003b8f]')}
-                          </>
-                        ) : (
-                          renderResizableHeader('ofertaCollapsed', '+', 'bg-[#92d050] text-center text-[#003b8f]')
-                        )}
-
-                        {renderResizableHeader(
-                          'differenceCheapest',
-                          <HeaderStack top="Diferença p/" bottom="Mais barata" />,
-                          'bg-[#fff2cc] text-[#7f6000] text-right'
-                        )}
-                      </>
-                    )}
-                  </tr>
+              {columns.length > 0 ? <table style={tableWidthStyle} className="table-fixed border-separate border-spacing-0 bg-white text-xs">
+                <colgroup>{columns.map(c => <col key={c.key} style={getColumnStyle(c.key)}/>)}</colgroup>
+                <thead className="sticky top-0 z-30">
+                  <tr>{groups.map(g => <th key={g.name} colSpan={g.count}
+                    style={{ backgroundColor: COMPARATIVO_GROUP_COLORS[g.name] || '#D9D9D9', color: '#003366' }}
+                    className="border-r border-b border-slate-400 px-2 py-2 text-center text-[11px] font-bold">{g.name}</th>)}</tr>
+                  <tr>{columns.map(c => {
+                    const colors = getComparativoColumnColors(c.key);
+                    return <th key={c.key} scope="col" style={{ ...getColumnStyle(c.key), backgroundColor: colors.header, color: colors.headerText || '#003366' }}
+                      className={`border-b border-r border-slate-400 py-2 pl-1.5 pr-2.5 text-[10px] font-bold ${c.key==='descricao' ? 'sticky left-0 z-40' : 'relative'}`}>
+                      <div className="flex items-start gap-0.5">
+                        <button type="button" className="min-w-0 flex-1 break-words text-left leading-tight"
+                          title="Clique para ordenar; terceiro clique restaura a ordem original"
+                          onClick={() => setSortBy(v => v?.key===c.key ? (v.dir===1 ? null : {key:c.key,dir:1}) : {key:c.key,dir:-1})}>{c.label} {sortBy?.key===c.key ? sortBy.dir===1 ? '↑' : '↓' : ''}</button>
+                        <button type="button" title={'Ocultar coluna: ' + c.label} aria-label={'Ocultar coluna: ' + c.label}
+                          onClick={() => hideColumn(c.key)}
+                          className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-current text-xs font-bold leading-none opacity-70 hover:opacity-100 focus-visible:outline focus-visible:outline-2">−</button>
+                      </div>
+                      <div title="Arraste para ajustar a largura" onMouseDown={e=>startColumnResize(c.key,e)} className="absolute right-0 top-0 h-full w-2 cursor-col-resize"/>
+                    </th>;
+                  })}</tr>
                 </thead>
-                <tbody>
-                  {filteredRows.map((row, idx) => {
-                    const baseRow = idx % 2 === 0 ? 'bg-white hover:bg-slate-50' : 'bg-slate-50 hover:bg-slate-100';
-                    const descBg = 'bg-white group-hover:bg-slate-50';
-                    const margemPriceProblem = row.margemPrice !== null && row.margemPrice < 0.25;
-                    const isDragging = draggedRowKey === row.rowKey;
-
-                    return (
-                      <tr
-                        key={row.rowKey || `${row.refCampanha}-${row.basicModel}-${idx}`}
-                        draggable
-                        onDragStart={(event) => {
-                          setDraggedRowKey(row.rowKey);
-                          event.dataTransfer.effectAllowed = 'move';
-                          event.dataTransfer.setData('text/plain', row.rowKey);
-                        }}
-                        onDragOver={(event) => event.preventDefault()}
-                        onDrop={(event) => {
-                          event.preventDefault();
-                          const sourceKey = event.dataTransfer.getData('text/plain') || draggedRowKey || '';
-                          moveRowBefore(sourceKey, row.rowKey);
-                          setDraggedRowKey(null);
-                        }}
-                        onDragEnd={() => setDraggedRowKey(null)}
-                        className={`group ${baseRow} ${isDragging ? 'opacity-50 ring-2 ring-blue-300' : ''} cursor-grab active:cursor-grabbing`}
-                      >
-                        <TableCell style={getColumnStyle('descricao')} className={`sticky left-0 z-20 whitespace-nowrap font-black text-slate-900 shadow-[1px_0_0_0_rgba(148,163,184,0.35)] ${descBg}`}>
-                          <div className="flex min-w-0 items-center gap-1">
-                            <span className="cursor-grab select-none text-[9px] text-slate-400" title="Arraste para mover a linha">⋮⋮</span>
-                            <input
-                              type="checkbox"
-                              checked={row.isSelected}
-                              onChange={() => toggleRowSelected(row.rowKey)}
-                              className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                              title="Desmarcar e mover para o campo desconsiderados"
-                            />
-                            <span className="truncate uppercase" title={(row.descricao || '-').toUpperCase()}>{(row.descricao || '-').toUpperCase()}</span>
-                          </div>
-                        </TableCell>
-
-                        {!secondHalfOnly && (
-                          <>
-                            <TableCell className="whitespace-nowrap bg-white text-right font-semibold">{formatMoney(row.precoSamsung)}</TableCell>
-                            <TableCell className="whitespace-nowrap bg-[#edffed] text-right font-semibold">{formatMoney(row.precoTelecel)}</TableCell>
-
-                            {showDiscountDetails && activeDiscountFields.length > 0 ? (
-                              activeDiscountFields.map((field) => renderDiscountCell(row, field))
-                            ) : (
-                              <TableCell className="bg-[#dff1ff] text-center" style={getColumnStyle('descontoCollapsed')}>
-                                <button
-                                  type="button"
-                                  onClick={() => setShowDiscountDetails(true)}
-                                  className="rounded-full border border-sky-200 bg-white px-2 py-0.5 text-xs font-black text-sky-700 shadow-sm hover:bg-sky-50"
-                                  title="Abrir descontos"
-                                >
-                                  +
-                                </button>
-                              </TableCell>
-                            )}
-                            <TableCell className="whitespace-nowrap bg-[#fff2cc] text-right font-black text-red-600">{formatMoney(row.totalDesconto)}</TableCell>
-
-                            <TableCell className="whitespace-nowrap border-x border-emerald-300 bg-emerald-100 text-right text-[11px] font-black text-[#c00000] shadow-[inset_0_0_0_1px_rgba(16,185,129,0.12)]">{formatMoney(row.precoPromocional)}</TableCell>
-
-                            <TableCell className="bg-white text-right font-black text-emerald-600">{formatNumber(row.qtdEstoque)}</TableCell>
-                            <TableCell className="whitespace-nowrap bg-white text-right">{formatMoney(row.custoMedioEstoque)}</TableCell>
-                            <TableCell className="whitespace-nowrap bg-white text-right">{formatPercent(row.margemEstoque)}</TableCell>
-                          </>
-                        )}
-
-                        {!firstHalfOnly && (
-                          <>
-                            <TableCell className="whitespace-nowrap bg-white text-right">{row.novoCustoMedio === null ? '-' : formatMoney(row.novoCustoMedio)}</TableCell>
-                            <TableCell className={`whitespace-nowrap text-right font-black ${margemPriceProblem ? 'bg-red-500 text-white ring-1 ring-inset ring-red-600' : 'bg-white text-slate-700'}`}>
-                              {formatPercent(row.margemPrice)}
-                            </TableCell>
-                            <TableCell className="bg-white text-right font-black text-blue-600">{formatNumber(row.qtdVendida)}</TableCell>
-
-                            {showPriceDetails ? (
-                              <>
-                                <TableCell className="bg-[#edf7e8]">{renderPriceInput(row, 'priceRebate')}</TableCell>
-                                <TableCell className="bg-[#edf7e8]">{renderPriceInput(row, 'priceTradeIn')}</TableCell>
-                                <TableCell className="bg-[#edf7e8]">{renderPriceInput(row, 'priceBogo')}</TableCell>
-                                <TableCell className="bg-[#edf7e8]">{renderPriceInput(row, 'priceSip')}</TableCell>
-                              </>
-                            ) : (
-                              <TableCell className="bg-[#edf7e8] text-center">
-                                <button
-                                  type="button"
-                                  onClick={() => setShowPriceDetails(true)}
-                                  className="rounded-full border border-blue-200 bg-white px-2 py-0.5 text-xs font-black text-blue-700 shadow-sm hover:bg-blue-50"
-                                  title="Abrir prices"
-                                >
-                                  +
-                                </button>
-                              </TableCell>
-                            )}
-
-                            {showOfferDetails ? (
-                              <>
-                                <TableCell className="whitespace-nowrap bg-[#e2f0d9] text-right font-semibold text-blue-700">{formatMoney(row.ofertaAtual)}</TableCell>
-                                <TableCell className={`whitespace-nowrap bg-[#e2f0d9] font-black ${row.status === 'MENOR' ? 'text-emerald-700' : row.status === 'MAIOR' ? 'text-red-600' : 'text-slate-700'}`}>
-                                  {row.status}
-                                </TableCell>
-                              </>
-                            ) : (
-                              <TableCell className="bg-[#e2f0d9] text-center">
-                                <button
-                                  type="button"
-                                  onClick={() => setShowOfferDetails(true)}
-                                  className="rounded-full border border-lime-300 bg-white px-2 py-0.5 text-xs font-black text-lime-700 shadow-sm hover:bg-lime-50"
-                                  title="Abrir oferta e status"
-                                >
-                                  +
-                                </button>
-                              </TableCell>
-                            )}
-
-                            {(() => {
-                              const marketComparison = onlineMarketComparison[row.rowKey];
-                              const difference = marketComparison?.differenceToTelecel ?? null;
-
-                              return (
-                                <TableCell
-                                  className={`whitespace-nowrap text-right font-black ${
-                                    difference === null
-                                      ? 'bg-slate-50 text-slate-400'
-                                      : difference > 0.005
-                                        ? 'bg-emerald-100 text-emerald-800'
-                                        : difference < -0.005
-                                          ? 'bg-red-100 text-red-700'
-                                          : 'bg-slate-100 text-slate-700'
-                                  }`}
-                                  title={
-                                    marketComparison?.marketStoreName
-                                      ? `Comparação com ${marketComparison.marketStoreName} no menor preço 12x do mercado.`
-                                      : 'Sem preço 12x de mercado localizado para este modelo.'
-                                  }
-                                >
-                                  {formatSignedMoney(difference)}
-                                </TableCell>
-                              );
-                            })()}
-                          </>
-                        )}
-                      </tr>
-                    );
+                <tbody>{sortedRows.map(row => <tr key={row.rowKey} className={`group ${draggedRowKey===row.rowKey?'opacity-50':''}`} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();moveRowBefore(e.dataTransfer.getData('text/plain'),row.rowKey);setDraggedRowKey(null);setSortBy(null);}}>
+                  {columns.map(c=>{
+                    const value=getValue(row,c.key);
+                    const colors = getComparativoColumnColors(c.key);
+                    const margemBaixa = (c.key === 'margemPrice' || c.key === 'margemCustoPriceList') && typeof value === 'number' && value < 0.25;
+                    const diferenca = c.key === 'differenceCheapest' && typeof value === 'number' ? value : null;
+                    const backgroundColor = margemBaixa ? '#FFC7CE' : diferenca !== null ? (diferenca < 0 ? '#FFC7CE' : '#C6EFCE') : colors.body || '#FFFFFF';
+                    const color = margemBaixa ? '#9C0006' : diferenca !== null ? (diferenca < 0 ? '#9C0006' : '#006100') : colors.bodyText || '#003366';
+                    return <td key={c.key} style={{ ...getColumnStyle(c.key), backgroundColor, color }}
+                      className={`border-b border-r border-slate-300 px-2 py-1.5 whitespace-nowrap overflow-hidden text-right tabular-nums ${margemBaixa || c.key==='precoPromocional' ? 'font-bold' : ''} ${c.key==='descricao'?'sticky left-0 z-20 text-left font-semibold':''}`}>
+                      {c.key==='descricao' ? <div className="flex items-center gap-2"><span draggable onDragStart={e=>{setDraggedRowKey(row.rowKey);e.dataTransfer.setData('text/plain',row.rowKey)}} onDragEnd={()=>setDraggedRowKey(null)} className="cursor-grab text-slate-400">⋮⋮</span><input aria-label="Incluir produto" type="checkbox" checked={row.isSelected} onChange={()=>toggleRowSelected(row.rowKey)}/><span className="truncate" title={row.descricao}>{row.descricao}</span></div>
+                      : c.edit ? <input key={String(value)} aria-label={c.label+' '+row.descricao} title={c.key==='precoSamsungPriceList'?row.origemPriceList:c.label} type="text" inputMode="decimal" defaultValue={value==null?'':String(c.kind==='pct'?Number(value)*100:value).replace('.',',')} onBlur={e=>{if(!updateValue(row.rowKey,c.key,e.target.value,c.kind)) {e.target.value=value==null?'':String(c.kind==='pct'?Number(value)*100:value).replace('.',',');setErrorMsg('Valor inválido em '+c.label+' de '+row.descricao+'. A alteração não foi aplicada.');}}} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur()}} placeholder="—" className="w-full rounded border border-slate-400/60 bg-transparent px-1 py-1 text-right text-inherit focus:border-blue-600 focus:outline-none"/>
+                      : <span title={display(value,c.kind)} className="block truncate">{display(value,c.kind)}</span>}
+                    </td>;
                   })}
-
-                  {!loading && filteredRows.length === 0 && (
-                    <tr>
-                      <td colSpan={totalTableCols} className="px-4 py-16 text-center text-slate-400">
-                        Importe as cartas em PDF para montar o comparativo ou verifique a aba selecionada.
-                      </td>
-                    </tr>
-                  )}
-
-                  {loading && (
-                    <tr>
-                      <td colSpan={totalTableCols} className="px-4 py-16 text-center text-slate-500">
-                        Processando cartas e cruzando com o sistema...
-                      </td>
-                    </tr>
-                  )}
+                </tr>)}
+                {(!sortedRows.length || loading) && <tr><td colSpan={columns.length} className="p-12 text-center text-slate-400">{loading?'Processando dados…':'Importe cartas PDF ou a nova planilha de comparativo.'}</td></tr>}
                 </tbody>
-
-                <tfoot>
-                  <tr className="bg-slate-900 text-white shadow-[0_-1px_0_0_rgba(15,23,42,0.15)]">
-                    <td className="sticky left-0 z-20 whitespace-nowrap border-r border-slate-700 bg-slate-900 px-1.5 py-1.5 text-[10px] font-black uppercase tracking-[0.08em] text-white">
-                      TOTAL
-                    </td>
-
-                    {!secondHalfOnly && (
-                      <>
-                        <td className="whitespace-nowrap border-r border-slate-700 px-1 py-1.5 text-right text-[10px] font-black">
-                          {formatMoney(tableTotals.precoSamsung)}
-                        </td>
-                        <td className="whitespace-nowrap border-r border-slate-700 px-1 py-1.5 text-right text-[10px] font-black">
-                          {formatMoney(tableTotals.precoTelecel)}
-                        </td>
-
-                        {showDiscountDetails && activeDiscountFields.length > 0 ? (
-                          activeDiscountFields.map((field) => (
-                            <td
-                              key={`total-${field}`}
-                              className="whitespace-nowrap border-r border-slate-700 px-1 py-1.5 text-right text-[10px] font-black"
-                            >
-                              {formatMoney(tableTotals[field])}
-                            </td>
-                          ))
-                        ) : (
-                          <td className="border-r border-slate-700 px-1 py-1.5 text-center text-[10px] font-black text-slate-400">—</td>
-                        )}
-
-                        <td className="whitespace-nowrap border-r border-slate-700 bg-amber-100 px-1 py-1.5 text-right text-[10px] font-black text-red-700">
-                          {formatMoney(tableTotals.totalDesconto)}
-                        </td>
-                        <td className="whitespace-nowrap border-x border-emerald-300 bg-emerald-200 px-1 py-1.5 text-right text-[11px] font-black text-[#c00000]">
-                          {formatMoney(tableTotals.precoPromocional)}
-                        </td>
-
-                        <td className="whitespace-nowrap border-r border-slate-700 px-1 py-1.5 text-right text-[10px] font-black">
-                          {formatNumber(tableTotals.qtdEstoque)}
-                        </td>
-                        <td className="whitespace-nowrap border-r border-slate-700 px-1 py-1.5 text-right text-[10px] font-black">
-                          {formatMoney(tableTotals.custoMedioEstoque)}
-                        </td>
-                        <td className="border-r border-slate-700 px-1 py-1.5 text-center text-[10px] font-black text-slate-400">—</td>
-                      </>
-                    )}
-
-                    {!firstHalfOnly && (
-                      <>
-                        <td className="whitespace-nowrap border-r border-slate-700 px-1 py-1.5 text-right text-[10px] font-black">
-                          {formatMoney(tableTotals.novoCustoMedio)}
-                        </td>
-                        <td className="border-r border-slate-700 px-1 py-1.5 text-center text-[10px] font-black text-slate-400">—</td>
-                        <td className="whitespace-nowrap border-r border-slate-700 px-1 py-1.5 text-right text-[10px] font-black">
-                          {formatNumber(tableTotals.qtdVendida)}
-                        </td>
-
-                        {showPriceDetails ? (
-                          <>
-                            <td className="whitespace-nowrap border-r border-slate-700 px-1 py-1.5 text-right text-[10px] font-black">{formatMoney(tableTotals.priceRebate)}</td>
-                            <td className="whitespace-nowrap border-r border-slate-700 px-1 py-1.5 text-right text-[10px] font-black">{formatMoney(tableTotals.priceTradeIn)}</td>
-                            <td className="whitespace-nowrap border-r border-slate-700 px-1 py-1.5 text-right text-[10px] font-black">{formatMoney(tableTotals.priceBogo)}</td>
-                            <td className="whitespace-nowrap border-r border-slate-700 px-1 py-1.5 text-right text-[10px] font-black">{formatMoney(tableTotals.priceSip)}</td>
-                          </>
-                        ) : (
-                          <td className="border-r border-slate-700 px-1 py-1.5 text-center text-[10px] font-black text-slate-400">—</td>
-                        )}
-
-                        {showOfferDetails ? (
-                          <>
-                            <td className="whitespace-nowrap border-r border-slate-700 px-1 py-1.5 text-right text-[10px] font-black">
-                              {formatMoney(tableTotals.ofertaAtual)}
-                            </td>
-                            <td className="border-r border-slate-700 px-1 py-1.5 text-center text-[10px] font-black text-slate-400">—</td>
-                          </>
-                        ) : (
-                          <td className="border-r border-slate-700 px-1 py-1.5 text-center text-[10px] font-black text-slate-400">—</td>
-                        )}
-
-                        <td
-                          className={`whitespace-nowrap px-1 py-1.5 text-right text-[10px] font-black ${
-                            tableTotals.differenceCheapest > 0.005
-                              ? 'bg-emerald-200 text-emerald-900'
-                              : tableTotals.differenceCheapest < -0.005
-                                ? 'bg-red-200 text-red-800'
-                                : 'bg-slate-800 text-white'
-                          }`}
-                        >
-                          {formatSignedMoney(tableTotals.differenceCheapest)}
-                        </td>
-                      </>
-                    )}
-                  </tr>
-                </tfoot>
-              </table>
+                <tfoot><tr className="bg-[#D9D9D9] text-[#003366]">{columns.map(c=>{
+                  const values=sortedRows.map(r=>getValue(r,c.key));
+                  const numeric=values.filter((v):v is number=>typeof v==='number'&&Number.isFinite(v));
+                  const sum=['money','qty'].includes(c.kind) && !['custoMedioEstoque','novoCustoMedio'].includes(c.key) && numeric.length===values.length && numeric.length ? numeric.reduce((a,b)=>a+b,0):null;
+                  return <td key={c.key} className={`border-r border-slate-400 px-2 py-2 text-right text-[10px] font-bold ${c.key==='descricao'?'sticky left-0 bg-[#D9D9D9] text-left':''}`}>{c.key==='descricao'?'TOTAL':display(sum,c.kind)}</td>;
+                })}</tr></tfoot>
+              </table> : <div className="p-12 text-center text-sm text-slate-500">Todas as colunas estão ocultas. Use os botões + acima para restaurá-las.</div>}
             </div>
 
             <div
@@ -3428,11 +2882,12 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
 
             <div className="space-y-3">
               {([
+                ['TODAS', 'Todas as campanhas', 'Rebate + Trade In + Bogo + SIP'],
                 ['REBATE_TRADEIN', 'Rebate e Trade In', 'Cartas Rebate Sell Out + Voucher / Trade In'],
                 ['BOGO', 'Bogo', 'Cartas Bundle / Bogo'],
                 ['SIP', 'SIP', 'Cartas SIP'],
               ] as Array<[ComparativoKind, string, string]>).map(([value, title, description]) => {
-                const count = pendingData.pdfItems.filter((item) => getCampaignKind(item) === value).length;
+                const count = pendingData.pdfItems.filter((item) => value === 'TODAS' ? !!getCampaignKind(item) : getCampaignKind(item) === value).length;
 
                 return (
                   <label
@@ -3512,7 +2967,7 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
                     className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-900 outline-none focus:border-slate-400"
                   />
                   <div className="mt-2 text-xs text-slate-500">
-                    Tipo: <strong>{getComparativoKindLabel(selectedComparativoKind)}</strong> · Com ofertas: <strong>{rows.filter((row) => row.hasOferta && row.isSelected).length}</strong> · Sem ofertas: <strong>{rows.filter((row) => !row.hasOferta && row.isSelected).length}</strong>
+                    Tipo: <strong>{pendingData ? getComparativoKindLabel(selectedComparativoKind) : "Comparativo Samsung (Excel)"}</strong> · Com ofertas: <strong>{rows.filter((row) => row.hasOferta && row.isSelected).length}</strong> · Sem ofertas: <strong>{rows.filter((row) => !row.hasOferta && row.isSelected).length}</strong>
                   </div>
                 </div>
               </div>

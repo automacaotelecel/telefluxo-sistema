@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Download, Eye, Mail, RefreshCw, RotateCcw, Search, Send, Trash2, X } from 'lucide-react';
+import { isSamsungAnalyst } from '../utils/menuProfiles';
 import FluxoComparativoTabela, { analysisReviewKey, type AnalysisDisplayRow, type MarketSnapshot } from './FluxoComparativoTabela';
+import { calcularComparativo } from '../utils/comparativoCalculos';
 import OnlinePricesAgent from './OnlinePricesAgent';
 
 type FluxoStatus = 'EM_ANALISE' | 'RESPONDIDO' | 'DEVOLVIDO';
@@ -32,6 +34,8 @@ type FinalTableRow = {
   descTradeIn: number;
   descBogo: number;
   descSip: number;
+  percentualPix?: number;
+  descontoGeral?: number;
   precoFinal: number;
   preco18x: number;
   changed: boolean;
@@ -209,7 +213,7 @@ const formatMoney = (value: any) => {
   });
 };
 
-const getRowsForTab = (item: FluxoComparativo | null, tab: AnalysisTab) => {
+const getRowsForTab = (item: FluxoComparativo | null, tab: AnalysisTab): any[] => {
   if (!item) return [];
   return tab === 'COM_OFERTAS'
     ? Array.isArray(item.payload?.comOfertas) ? item.payload.comOfertas : []
@@ -222,6 +226,7 @@ const getProductReference = (row: any) => String(pickValue(row, ['referencia', '
 // Exibe os valores que o Montar Comparativo já calculou e enviou. Apenas
 // os campos editados na análise são recalculados pelas mesmas regras da montagem.
 const getComputedRow = (row: any): AnalysisDisplayRow => {
+  if(row?.calculoVersao === 2) return calcularComparativo(row) as AnalysisDisplayRow;
   const n = (keys: string[], fallback = 0) => toNumber(pickValue(row, keys, fallback));
   const nullable = (keys: string[], fallback: number | null) => {
     const matchedKey = keys.find(key => row?.[key] !== undefined && row?.[key] !== null);
@@ -246,6 +251,7 @@ const getComputedRow = (row: any): AnalysisDisplayRow => {
   const margemEstoque = nullable(['margemEstoque', 'MARGEM ESTOQUE'], precoTelecel > 0 ? 1 - custoMedioEstoque / precoTelecel : null);
   const margemPrice = nullable(['margemPrice', 'MARGEM PRICE'], precoPromocional > 0 && novoCustoMedio !== null ? 1 - novoCustoMedio / precoPromocional : null);
   return {
+    ...row, // preserva os dados complementares enviados nos comparativos antigos
     rowKey: String(pickValue(row, ['rowKey'], '')),
     descricao: getProductDescription(row),
     referencia: getProductReference(row),
@@ -264,6 +270,11 @@ const getComputedRow = (row: any): AnalysisDisplayRow => {
 };
 
 const recalcEditedTelecel = (row: any, inputValue: string) => {
+  if(row?.calculoVersao === 2) {
+    const value=toNumber(inputValue);
+    const calculated=calcularComparativo({...row,totalDescontoTelecel:value,descontoTelecel:value});
+    return {...calculated,precoFinal:calculated.precoPromocional,descTelecelInput:inputValue};
+  }
   const before = getComputedRow(row);
   const value = Math.max(0, toNumber(inputValue));
   const precoTelecel = before.precoSamsung > 0 ? Math.max(0, before.precoSamsung - value) : before.precoTelecel;
@@ -299,6 +310,8 @@ const normalizeFinalTableRow = (row: any): FinalTableRow => ({
   descTradeIn: toNumber(row?.descTradeIn ?? row?.['TRADE IN DESC. AUTOMATICO']),
   descBogo: toNumber(row?.descBogo ?? row?.['BOGO / CASH BACK DESC. MANUAL']),
   descSip: toNumber(row?.descSip ?? row?.['SIP DESC. MANUAL']),
+  percentualPix: row?.calculoVersao === 2 ? toNumber(row?.percentualPix) : undefined,
+  descontoGeral: row?.calculoVersao === 2 ? toNumber(row?.descontoGeral) : undefined,
   precoFinal: toNumber(row?.precoFinal ?? row?.['PREÇO FINAL']),
   preco18x: toNumber(row?.preco18x ?? row?.['PREÇO PARCELAMENTO 18x']),
   changed: Boolean(row?.changed || row?.alterado || row?.ALTERADO),
@@ -315,7 +328,8 @@ export default function FluxoComparativoModule({ currentUser }: { currentUser?: 
   const user = currentUser || getCurrentUserInfo();
   const userRole = String(user?.role || '').toUpperCase();
   const isAdmin = user?.isAdmin === true || Number(user?.isAdmin) === 1;
-  const isPresidencia = userRole === 'CEO' || isAdmin;
+  const analystProfile = isSamsungAnalyst(user);
+  const isPresidencia = !analystProfile && (userRole === 'CEO' || isAdmin);
 
   const [items, setItems] = useState<FluxoComparativo[]>([]);
   const [activeStatus, setActiveStatus] = useState<FluxoStatus>('EM_ANALISE');
@@ -431,6 +445,21 @@ export default function FluxoComparativoModule({ currentUser }: { currentUser?: 
       .map(getComputedRow);
   }, [analysisItem, analysisTab, analysisSearch]);
 
+  // O contexto da Clark independe da aba e da busca para manter a mesma referência
+  // de giro e comparar gerações entre produtos com e sem ofertas.
+  const analysisContextRows = useMemo(() =>
+    [...getRowsForTab(analysisItem, 'COM_OFERTAS'), ...getRowsForTab(analysisItem, 'SEM_OFERTAS')].map(getComputedRow),
+    [analysisItem]
+  );
+
+  // Mantém a fotografia da montagem como fallback, sem trocar os preços por
+  // dados de outro comparativo. A consulta atual tem prioridade quando disponível.
+  const analysisMarket = useMemo<Record<string, MarketSnapshot>>(() => {
+    const saved = analysisItem?.payload?.onlineSnapshot?.comparisons;
+    const snapshots: Record<string, MarketSnapshot> = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+    return { ...snapshots, ...onlineCurrent };
+  }, [analysisItem, onlineCurrent]);
+
   // A grade Online e a diferença de mercado usam a consulta atual do Google Sheets.
   const analysisOnlineModels = useMemo(() => {
     const base = analysisTab === 'ONLINE_TOTAL'
@@ -484,6 +513,7 @@ export default function FluxoComparativoModule({ currentUser }: { currentUser?: 
   };
 
   const updateStatus = async (item: FluxoComparativo, status: FluxoStatus, motivo = '') => {
+    if (analystProfile) return;
     setActionLoadingId(item.id);
     setErrorMsg('');
     setSuccessMsg('');
@@ -493,7 +523,7 @@ export default function FluxoComparativoModule({ currentUser }: { currentUser?: 
     try {
       await requestJson(`/api/comparativos/fluxo/${encodeURIComponent(item.id)}/status`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (sessionStorage.getItem('telefluxo_metas_token') || '') },
         body: JSON.stringify({
           status,
           motivoDevolucao: motivo,
@@ -612,6 +642,7 @@ export default function FluxoComparativoModule({ currentUser }: { currentUser?: 
   };
 
   const openAnalysis = (item: FluxoComparativo) => {
+    if (analystProfile) return;
     if (analysisItem?.id === item.id) { setAnalysisItem(null); return; }
     setAnalysisItem(JSON.parse(JSON.stringify(item)));
     setAnalysisTab('COM_OFERTAS');
@@ -622,7 +653,7 @@ export default function FluxoComparativoModule({ currentUser }: { currentUser?: 
   };
 
   // Abre logo abaixo do comparativo selecionado, dentro do próprio fluxo.
-  const renderInlineAnalysis = () => analysisItem ? (
+  const renderInlineAnalysis = () => !analystProfile && analysisItem ? (
     <section className="min-w-0 space-y-3 border-t-2 border-orange-400 bg-slate-50 p-3 md:p-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
         <div className="min-w-0">
@@ -666,8 +697,10 @@ export default function FluxoComparativoModule({ currentUser }: { currentUser?: 
         </div>
         {!analysisTab.startsWith('ONLINE') && (
           <FluxoComparativoTabela
+            key={analysisItem.id + ':' + analysisTab}
             rows={analysisRows}
-            online={onlineCurrent}
+            contextRows={analysisContextRows}
+            online={analysisMarket}
             reviewedKeys={reviewedKeys}
             onToggleReviewed={toggleReviewed}
             editable={isPresidencia && analysisItem.status === 'EM_ANALISE'}
@@ -715,7 +748,7 @@ export default function FluxoComparativoModule({ currentUser }: { currentUser?: 
 
         {!isPresidencia && (
           <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-            Comparativos em análise ficam disponíveis apenas para a presidência. Você verá itens respondidos ou devolvidos quando existirem.
+            {analystProfile ? 'Acompanhe o status dos comparativos e prepare o envio após a aprovação. A análise e decisão dos preços são da presidência.' : 'Comparativos em análise ficam disponíveis apenas para a presidência. Você verá itens respondidos ou devolvidos quando existirem.'}
           </div>
         )}
       </div>
@@ -806,14 +839,14 @@ export default function FluxoComparativoModule({ currentUser }: { currentUser?: 
                     </td>
                     <td className="border-b border-slate-100 px-4 py-4 align-top">
                       <div className="flex flex-wrap justify-end gap-2">
-                        <button
+                        {!analystProfile && <button
                           type="button"
                           disabled={busy}
                           onClick={() => openAnalysis(item)}
                           className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-2 text-xs font-black text-white hover:bg-slate-800 disabled:opacity-60"
                         >
                           <Eye size={14} /> Analisar
-                        </button>
+                        </button>}
 
                         {canDeleteComparativo(item) && (
                           <button
@@ -982,7 +1015,7 @@ export default function FluxoComparativoModule({ currentUser }: { currentUser?: 
                     <table className="w-max min-w-[1150px] border-separate border-spacing-0 text-xs">
                       <thead className="sticky top-0 z-20 bg-slate-100">
                         <tr>
-                          {['DESCRIÇÃO', 'REFERÊNCIA', 'PREÇO SAMSUNG', 'TELECEL DESC. MANUAL', 'REBATE DESC. AUTOMATICO', 'TRADE IN DESC. AUTOMATICO', 'BOGO / CASH BACK DESC. MANUAL', 'SIP DESC. MANUAL', 'PREÇO FINAL', 'PREÇO PARCELAMENTO 18x'].map((header) => (
+                          {['DESCRIÇÃO', 'REFERÊNCIA', 'PREÇO SAMSUNG', 'TELECEL DESC. MANUAL', 'REBATE DESC. AUTOMATICO', 'TRADE IN DESC. AUTOMATICO', 'BOGO / CASH BACK DESC. MANUAL', 'SIP DESC. MANUAL', ...(finalRows.some(r=>r.percentualPix!==undefined)?['DESCONTOS GERAIS','% PIX']:[]), 'PREÇO FINAL', 'PREÇO PARCELAMENTO 18x'].map((header) => (
                             <th key={header} className="border-b border-slate-200 px-3 py-3 text-left text-[10px] font-black uppercase tracking-widest text-slate-500">
                               {header}
                             </th>
@@ -1000,6 +1033,7 @@ export default function FluxoComparativoModule({ currentUser }: { currentUser?: 
                             <td className="border-b border-slate-100 px-3 py-2 text-right">{formatMoney(row.descTradeIn)}</td>
                             <td className="border-b border-slate-100 px-3 py-2 text-right">{formatMoney(row.descBogo)}</td>
                             <td className="border-b border-slate-100 px-3 py-2 text-right">{formatMoney(row.descSip)}</td>
+                            {finalRows.some(r=>r.percentualPix!==undefined)&&<><td className="border-b border-slate-100 px-3 py-2 text-right">{formatMoney(row.descontoGeral)}</td><td className="border-b border-slate-100 px-3 py-2 text-right">{((row.percentualPix??0)*100).toFixed(2)}%</td></>}
                             <td className="border-b border-slate-100 px-3 py-2 text-right font-black">{formatMoney(row.precoFinal)}</td>
                             <td className="border-b border-slate-100 px-3 py-2 text-right font-black">{formatMoney(row.preco18x)}</td>
                           </tr>

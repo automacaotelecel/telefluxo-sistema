@@ -43,6 +43,7 @@ import InventoryAuditDashboard from './components/InventoryAuditDashboard';
 import SampleConferenceModule from './components/SampleConferenceModule';
 import { isTesterReadOnly } from './lib/testerReadOnly';
 import { canOpenTim } from './components/tim/timApi';
+import { getMenuProfile, canNavigateMenuProfile, menuProfileLabel } from './utils/menuProfiles';
 
 import {
   FileText,
@@ -178,10 +179,10 @@ function App() {
   }, []);
 
   useEffect(() => {
-    const handleOpenModal = () => setIsNewTaskModalOpen(true);
+    const handleOpenModal = () => { if (user && canNavigateMenuProfile(user, 'mine_pending')) setIsNewTaskModalOpen(true); };
     window.addEventListener('openNewTaskModal', handleOpenModal);
     return () => window.removeEventListener('openNewTaskModal', handleOpenModal);
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     try {
@@ -271,6 +272,11 @@ function App() {
   }, [user?.id]);
 
   const userRole = String(user?.role || '').toUpperCase();
+  const menuProfile = getMenuProfile(user);
+  const isSamsungAnalystProfile = menuProfile === 'ANALYST_SAMSUNG';
+  const isPresidentProfile = menuProfile === 'PRESIDENT';
+  const isCompactProfile = isSamsungAnalystProfile || isPresidentProfile;
+  const canNavigateProfile = (view: string) => canNavigateMenuProfile(user, view);
   const userEmail = String(user?.email || '').toLowerCase();
   const isAdmin = user?.isAdmin === true || Number(user?.isAdmin) === 1;
 
@@ -282,13 +288,13 @@ function App() {
     userRole === 'SAMSUNG' ||
     userEmail === 'analista.samsungtelecel@gmail.com';
 
-  const canViewSales = ['CEO', 'DIRETOR', 'LOJA'].includes(userRole) || (isAdmin && userRole !== 'LOJA');
-  const canViewStock = ['CEO', 'DIRETOR', 'LOJA'].includes(userRole) || (isAdmin && userRole !== 'LOJA');
+  const canViewSales = isSamsungAnalystProfile || ['CEO', 'DIRETOR', 'LOJA'].includes(userRole) || (isAdmin && userRole !== 'LOJA');
+  const canViewStock = isSamsungAnalystProfile || ['CEO', 'DIRETOR', 'LOJA'].includes(userRole) || (isAdmin && userRole !== 'LOJA');
   const canViewFinance = ['CEO', 'DIRETOR', 'ADM'].includes(userRole) || (isAdmin && userRole !== 'LOJA');
   const canViewTeam = ['CEO', 'DIRETOR', 'ADM'].includes(userRole) || (isAdmin && userRole !== 'LOJA');
   const canViewComparativos = ['ADM', 'CEO'].includes(userRole) || (isAdmin && userRole !== 'LOJA') || isSamsungUser;
   const canViewExecutiveDashboard = userRole !== 'LOJA' && (userRole === 'ADM' || isAdmin);
-  const canViewMetas = String(user?.operation || '').trim().toUpperCase() !== 'TIM' || ['CEO', 'DIRETOR', 'DIRETORIA'].includes(userRole);
+  const canViewMetas = !isSamsungAnalystProfile && (String(user?.operation || '').trim().toUpperCase() !== 'TIM' || ['CEO', 'DIRETOR', 'DIRETORIA'].includes(userRole));
   const canViewAuditDashboard = userRole !== 'LOJA' && (['ADM', 'ADMIN', 'CEO', 'DIRETOR'].includes(userRole) || isAdmin);
   const canUseClarkDiretoria = ['CEO', 'DIRETOR', 'DIRETORIA'].includes(userRole);
 
@@ -322,6 +328,7 @@ function App() {
   };
 
   const handleNavigate = (view: string) => {
+    if (!canNavigateProfile(view)) return;
     if (view === 'tim' && !canOpenTim(user)) return;
     setCurrentView(view);
     setIsMobileMenuOpen(false);
@@ -398,7 +405,7 @@ function App() {
   }
 
   // A operação usa uma navegação totalmente própria, mantendo o mesmo login e timeout.
-  if (currentView === 'tim' && canOpenTim(user)) {
+  if (currentView === 'tim' && !isSamsungAnalystProfile && canOpenTim(user)) {
     return <Suspense fallback={<div className="h-screen bg-slate-50 flex items-center justify-center text-blue-800 font-bold">Abrindo operação TIM...</div>}><TimWorkspace user={user} onBack={() => handleNavigate(getInitialViewForUser(user))} onLogout={handleLogout} /></Suspense>;
   }
 
@@ -448,6 +455,7 @@ function App() {
   );
 
   const renderViewContent = (view: string) => {
+    if (!canNavigateProfile(view)) return null;
     if (view === 'painel_metas') return canViewMetas ? <PainelMetas currentUser={user} /> : <div className="p-8 text-red-600">Acesso não autorizado.</div>;
 
     if (view === 'home') {
@@ -736,7 +744,7 @@ function App() {
           />
           )}
 
-          {(isAdmin || isManager) && !isStoreOnly && (
+          {!isCompactProfile && (isAdmin || isManager) && !isStoreOnly && (
             <div>
               <NavButton
                 icon={LayoutDashboard}
@@ -759,7 +767,7 @@ function App() {
             </div>
           )}
 
-          {!isStoreOnly && (
+          {!isCompactProfile && !isStoreOnly && (
             <div>
               <NavButton
                 icon={FileText}
@@ -781,7 +789,7 @@ function App() {
             </div>
           )}
 
-          {!isStoreOnly && (
+          {!isCompactProfile && !isStoreOnly && (
             <NavButton
               icon={CheckCircle}
               label="Histórico Geral"
@@ -791,7 +799,7 @@ function App() {
             />
           )}
 
-          {!isStoreOnly && (
+          {!isPresidentProfile && !isStoreOnly && (
             <div>
               <NavButton
                 icon={MessageSquare}
@@ -839,9 +847,9 @@ function App() {
 
               {expanded.comparativos && !isSidebarCollapsed && (
                 <div className="mt-1 space-y-1">
-                  <SubMenuItem label="Montar Comparativo" view="comparativos_pdf" active={currentView === 'comparativos_pdf'} />
+                  {!isPresidentProfile && <SubMenuItem label="Montar Comparativo" view="comparativos_pdf" active={currentView === 'comparativos_pdf'} />}
                   <SubMenuItem label="Fluxo Comparativo" view="comparativos_fluxo" active={currentView === 'comparativos_fluxo'} />
-                  <SubMenuItem label="Leitura de Cartas" view="comparativos_cartas" active={currentView === 'comparativos_cartas'} />
+                  {!isPresidentProfile && <SubMenuItem label="Leitura de Cartas" view="comparativos_cartas" active={currentView === 'comparativos_cartas'} />}
                 </div>
               )}
             </div>
@@ -982,7 +990,7 @@ function App() {
             customClass="bg-orange-600 text-white shadow-lg"
           />
 
-          {(isAdmin || isManager) && (
+          {!isCompactProfile && (isAdmin || isManager) && (
             <NavButton
               icon={BarChart3}
               label="Produtividade Equipe"
@@ -992,23 +1000,23 @@ function App() {
             />
           )}
 
-          <NavButton
+          {!isPresidentProfile && <NavButton
             icon={MessageSquare}
             label="Solicitações"
             active={currentView === 'solicitacoes'}
             onClick={() => handleNavigate('solicitacoes')}
             customClass="bg-fuchsia-600 text-white shadow-lg"
-          />
+          />}
 
-          <NavButton
+          {!isSamsungAnalystProfile && <NavButton
             icon={Users}
             label="RH"
             active={currentView === 'rh'}
             onClick={() => handleNavigate('rh')}
             customClass="bg-slate-700 text-white shadow-lg"
-          />
+          />}
 
-          {canViewTeam && (
+          {!isCompactProfile && canViewTeam && (
             <div className={`pt-4 mt-4 border-t border-slate-800 ${isSidebarCollapsed ? 'px-0' : ''}`}>
               {!isSidebarCollapsed && (
                 <p className="px-3 text-[10px] font-black text-slate-500 uppercase mb-2 tracking-widest">
@@ -1025,7 +1033,7 @@ function App() {
               />
             </div>
           )}
-          {canOpenTim(user) && (
+          {!isSamsungAnalystProfile && canOpenTim(user) && (
             <div className="mt-5 pt-4 border-t border-slate-700/80">
               {!isSidebarCollapsed && <p className="px-3 mb-2 text-[10px] font-black uppercase tracking-widest text-slate-500">Operações</p>}
               <button type="button" title="TIM • Abrir operação" onClick={() => handleNavigate('tim')} className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center px-1' : 'gap-3 px-3'} py-3 rounded-xl border border-blue-500/45 bg-blue-900/35 text-blue-100 hover:bg-blue-700 transition-colors`}>
@@ -1048,7 +1056,7 @@ function App() {
               </span>
 
               <span className="text-[9px] text-slate-500 font-black uppercase truncate block tracking-widest italic">
-                {user?.role}
+                {menuProfileLabel(user)}
               </span>
             </div>
           )}
@@ -1152,11 +1160,11 @@ function App() {
       </main>
 
       <NewUserModal
-        isOpen={isUserModalOpen}
+        isOpen={isUserModalOpen && !isSamsungAnalystProfile}
         onClose={() => setIsUserModalOpen(false)}
       />
 
-      {isNewTaskModalOpen && (
+      {!isSamsungAnalystProfile && isNewTaskModalOpen && (
         <NewTaskModal
           isOpen={isNewTaskModalOpen}
           onClose={() => setIsNewTaskModalOpen(false)}

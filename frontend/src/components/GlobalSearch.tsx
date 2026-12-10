@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { isSamsungAnalyst, canNavigateMenuProfile } from '../utils/menuProfiles';
 import {
   BarChart3,
   Boxes,
@@ -60,8 +61,9 @@ export default function GlobalSearch({ currentUser, onNavigate, onOpenStore }: P
   const isStore = role === 'LOJA';
   const isDirector = ['CEO', 'DIRETOR', 'DIRETORIA'].includes(role);
   const isAdmin = currentUser?.isAdmin === true || Number(currentUser?.isAdmin) === 1;
-  const canViewSales = ['CEO', 'DIRETOR', 'LOJA'].includes(role) || (isAdmin && !isStore);
-  const canViewStock = ['CEO', 'DIRETOR', 'LOJA'].includes(role) || (isAdmin && !isStore);
+  const analystProfile = isSamsungAnalyst(currentUser);
+  const canViewSales = analystProfile || ['CEO', 'DIRETOR', 'LOJA'].includes(role) || (isAdmin && !isStore);
+  const canViewStock = analystProfile || ['CEO', 'DIRETOR', 'LOJA'].includes(role) || (isAdmin && !isStore);
   const canViewFinance = ['CEO', 'DIRETOR', 'ADM'].includes(role) || (isAdmin && !isStore);
   const canViewTeam = ['CEO', 'DIRETOR', 'ADM'].includes(role) || (isAdmin && !isStore);
 
@@ -120,6 +122,7 @@ export default function GlobalSearch({ currentUser, onNavigate, onOpenStore }: P
     const q = normalize(query);
     if (!q) return [];
     return modules.filter((item) => {
+      if (!canNavigateMenuProfile(currentUser, item.id)) return false;
       if (item.permission === 'director' && !isDirector) return false;
       if (item.permission === 'sales' && !canViewSales) return false;
       if (item.permission === 'stock' && !canViewStock) return false;
@@ -127,7 +130,7 @@ export default function GlobalSearch({ currentUser, onNavigate, onOpenStore }: P
       if (item.permission === 'team' && !canViewTeam) return false;
       return normalize(`${item.label} ${item.keywords}`).includes(q);
     }).slice(0, 6);
-  }, [query, isDirector, canViewSales, canViewStock, canViewFinance, canViewTeam]);
+  }, [query, isDirector, canViewSales, canViewStock, canViewFinance, canViewTeam, analystProfile, currentUser?.department]);
 
   const chooseModule = (view: string) => {
     setOpen(false);

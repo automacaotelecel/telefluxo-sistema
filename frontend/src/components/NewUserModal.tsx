@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, UserPlus, Shield, Store, Lock } from 'lucide-react';
 import { isTimOperation, teamHeaders, timGet } from './tim/timApi';
 import type { Metadata } from './tim/timApi';
+import { getMenuProfile, applyMenuProfile, type MenuProfile } from '../utils/menuProfiles';
 
 export default function NewUserModal({ isOpen, onClose }: any) {
   // Estado do formulário
@@ -79,7 +80,7 @@ export default function NewUserModal({ isOpen, onClose }: any) {
         const res = await fetch(`${API_URL}/users`, {
             method: 'POST',
             headers: teamHeaders(),
-            body: JSON.stringify(formData)
+            body: JSON.stringify(applyMenuProfile(formData,getMenuProfile(formData)))
         });
     
         if (res.ok) {
@@ -126,10 +127,21 @@ export default function NewUserModal({ isOpen, onClose }: any) {
             </div>
           </div>
 
+          <div className="rounded-2xl border border-blue-100 bg-blue-50 p-3">
+            <label className="block text-[10px] font-black uppercase text-blue-800 mb-1">Perfil de navegação</label>
+            <select className="w-full rounded-xl bg-white border border-blue-200 p-3 text-sm font-bold text-slate-800"
+              value={getMenuProfile(formData)} onChange={e => setFormData(prev => applyMenuProfile(prev,e.target.value as MenuProfile))}>
+              <option value="DEFAULT">Padrão (cargos atuais)</option>
+              <option value="ANALYST_SAMSUNG">Analista da operação Samsung</option>
+              <option value="PRESIDENT">Presidente — visão executiva</option>
+            </select>
+            {getMenuProfile(formData)!=='DEFAULT' && <p className="mt-2 text-[11px] text-blue-800">O perfil define cargo, departamento, operação e administrador automaticamente. Login por e-mail e senha.</p>}
+          </div>
+
           <div className="grid grid-cols-2 gap-4">
             {/* SELETOR DE CARGO (HIERARQUIA) */}
             <select required className="p-4 bg-slate-50 border rounded-2xl font-bold text-sm outline-none uppercase"
-                value={formData.role} onChange={e => setFormData({...formData, role: e.target.value})}>
+                disabled={getMenuProfile(formData)!=='DEFAULT'} value={formData.role} onChange={e => setFormData({...formData, role: e.target.value})}>
                 <option value="LOJA">Operação de Loja</option>
                 <option value="ADM">Administrativo</option>
                 <option value="DIRETOR">Diretoria</option>
@@ -137,11 +149,11 @@ export default function NewUserModal({ isOpen, onClose }: any) {
             </select>
 
             <input required placeholder="Departamento" className="p-4 bg-slate-50 border rounded-2xl font-bold text-sm outline-none" 
-              onChange={e => setFormData({...formData, department: e.target.value})} />
+              value={formData.department} readOnly={getMenuProfile(formData)!=='DEFAULT'} onChange={e => setFormData({...formData, department: e.target.value})} />
           </div>
 
           <select required className="w-full p-4 bg-slate-50 border rounded-2xl font-bold text-sm outline-none"
-            value={formData.operation} onChange={e => setFormData({...formData, operation: e.target.value, allowedStores: isTimOperation(formData.operation) !== isTimOperation(e.target.value) ? [] : formData.allowedStores})}>
+            disabled={getMenuProfile(formData)!=='DEFAULT'} value={formData.operation} onChange={e => setFormData({...formData, operation: e.target.value, allowedStores: isTimOperation(formData.operation) !== isTimOperation(e.target.value) ? [] : formData.allowedStores})}>
             <option value="Geral">Operação: Geral / Gestão</option>
             <option value="Financeiro">Operação: Financeiro</option>
             <option value="Tim">Operação: Tim</option>
@@ -184,7 +196,7 @@ export default function NewUserModal({ isOpen, onClose }: any) {
           </select>
 
           <div className="flex items-center gap-3 p-4 bg-orange-50 rounded-2xl border border-orange-100">
-            <input type="checkbox" id="adm_check" className="accent-orange-600 w-5 h-5" onChange={e => setFormData({...formData, isAdmin: e.target.checked})} />
+            <input type="checkbox" id="adm_check" className="accent-orange-600 w-5 h-5" checked={formData.isAdmin} disabled={getMenuProfile(formData)!=='DEFAULT'} onChange={e => setFormData({...formData, isAdmin: e.target.checked})} />
             <label htmlFor="adm_check" className="text-[10px] font-black uppercase text-orange-800 flex items-center gap-2 cursor-pointer"><Shield size={14}/> Acesso de Administrador (Super User)</label>
           </div>
 

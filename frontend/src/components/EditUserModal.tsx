@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Eye, EyeOff, KeyRound, Shield, UserCog, X } from 'lucide-react';
 import { isTimOperation, teamHeaders, timGet } from './tim/timApi';
 import type { Metadata } from './tim/timApi';
+import { getMenuProfile, applyMenuProfile, type MenuProfile } from '../utils/menuProfiles';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
@@ -77,7 +78,7 @@ export default function EditUserModal({ isOpen, onClose, userToEdit }: any) {
       const response = await fetch(`${API_URL}/users/${userToEdit.id}`, {
         method: 'PUT',
         headers: teamHeaders(),
-        body: JSON.stringify(formData),
+        body: JSON.stringify(applyMenuProfile(formData,getMenuProfile(formData))),
       });
 
       const data = await response.json().catch(() => ({}));
@@ -136,12 +137,23 @@ export default function EditUserModal({ isOpen, onClose, userToEdit }: any) {
             />
           </div>
 
+          <div className="rounded-2xl border border-blue-100 bg-blue-50 p-3">
+            <label className="block text-[10px] font-black uppercase text-blue-800 mb-1">Perfil de navegação</label>
+            <select className="w-full rounded-xl bg-white border border-blue-200 p-3 text-sm font-bold text-slate-800"
+              value={getMenuProfile(formData)} onChange={e => setFormData(prev => applyMenuProfile(prev,e.target.value as MenuProfile))}>
+              <option value="DEFAULT">Padrão (cargos atuais)</option>
+              <option value="ANALYST_SAMSUNG">Analista da operação Samsung</option>
+              <option value="PRESIDENT">Presidente — visão executiva</option>
+            </select>
+            {getMenuProfile(formData)!=='DEFAULT' && <p className="mt-2 text-[11px] text-blue-800">O perfil define cargo, departamento, operação e administrador automaticamente. Login por e-mail e senha.</p>}
+          </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="ml-2 text-[10px] font-black uppercase text-slate-400">Cargo</label>
               <input
                 required
                 value={formData.role}
+                readOnly={getMenuProfile(formData)!=='DEFAULT'}
                 className="w-full rounded-2xl border bg-slate-50 p-4 text-sm font-bold outline-none focus:border-orange-500"
                 onChange={(event) => setFormData({ ...formData, role: event.target.value })}
               />
@@ -151,6 +163,7 @@ export default function EditUserModal({ isOpen, onClose, userToEdit }: any) {
               <input
                 required
                 value={formData.department}
+                readOnly={getMenuProfile(formData)!=='DEFAULT'}
                 className="w-full rounded-2xl border bg-slate-50 p-4 text-sm font-bold outline-none focus:border-orange-500"
                 onChange={(event) => setFormData({ ...formData, department: event.target.value })}
               />
@@ -162,6 +175,7 @@ export default function EditUserModal({ isOpen, onClose, userToEdit }: any) {
             <select
               required
               value={formData.operation}
+              disabled={getMenuProfile(formData)!=='DEFAULT'}
               className="w-full rounded-2xl border bg-slate-50 p-4 text-sm font-bold outline-none focus:border-orange-500"
               onChange={(event) => setFormData({ ...formData, operation: event.target.value, allowedStores: isTimOperation(formData.operation) !== isTimOperation(event.target.value) ? [] : formData.allowedStores })}
             >
@@ -236,6 +250,7 @@ export default function EditUserModal({ isOpen, onClose, userToEdit }: any) {
               type="checkbox"
               className="h-5 w-5 accent-orange-600"
               checked={formData.isAdmin}
+              disabled={getMenuProfile(formData)!=='DEFAULT'}
               onChange={(event) => setFormData({ ...formData, isAdmin: event.target.checked })}
             />
             <span className="flex items-center gap-2 text-[10px] font-black uppercase text-orange-800">

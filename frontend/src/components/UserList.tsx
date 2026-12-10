@@ -8,6 +8,7 @@ import {
   Users,
 } from 'lucide-react';
 import EditUserModal from './EditUserModal';
+import { getMenuProfile, menuProfileLabel } from '../utils/menuProfiles';
 import ProductMasterIssuesPanel from './ProductMasterIssuesPanel';
 import { teamHeaders } from './tim/timApi';
 
@@ -177,7 +178,7 @@ export default function UserList() {
 
                         <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
                           <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                            <Briefcase size={10} /> {user.role || '-'}
+                            <Briefcase size={10} /> {menuProfileLabel(user) || '-'}
                           </span>
                           <span className="flex items-center gap-1 text-[10px] font-bold text-slate-400">
                             <Mail size={10} /> {user.email}
@@ -189,7 +190,7 @@ export default function UserList() {
                     <div className="flex items-center justify-between gap-3 md:justify-end">
                       <div className="text-left md:text-right">
                         <span className="block text-[9px] font-black uppercase tracking-widest text-slate-300">Setor</span>
-                        <span className="text-xs font-bold text-slate-500">{user.department || '-'}</span>
+                        <span className="text-xs font-bold text-slate-500">{getMenuProfile(user)==='ANALYST_SAMSUNG'?'Operação Samsung':getMenuProfile(user)==='PRESIDENT'?'Presidência':user.department || '-'}</span>
                       </div>
 
                       {isAdmin && (
