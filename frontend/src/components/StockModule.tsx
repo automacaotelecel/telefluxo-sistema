@@ -6,6 +6,7 @@ import {
   BarChart3, Layers, Eye, EyeOff
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { categoriaMalote, montarMalote } from './maloteExcel';
 
 // --- COMPONENTE AUXILIAR PARA MULTI-SELECT ---
 const MultiSelectDropdown = ({ options, selected, onChange, placeholder, compact = false, alignRight = false }: any) => {
@@ -1447,6 +1448,12 @@ export default function StockModule({ currentUser }: { currentUser?: any }) {
     return ['TODAS', ...cats];
   }, [filteredData]);
 
+  const maloteCategories = useMemo(() => Array.from(new Set(calculatedMalote.map(item => categoriaMalote(item)))).sort(), [calculatedMalote]);
+  const filteredMalote = useMemo(() => calculatedMalote.filter(item =>
+    (!maloteCategoryFilter.length || maloteCategoryFilter.includes(categoriaMalote(item))) &&
+    item.modelo.toLowerCase().includes(maloteSearch.toLowerCase())
+  ), [calculatedMalote, maloteCategoryFilter, maloteSearch]);
+
   // --- EXPORTADOR INTELIGENTE (DOWNLOAD SELETIVO) ---
   const handleExport = () => {
     let headers: string[] = [];
@@ -1481,19 +1488,19 @@ export default function StockModule({ currentUser }: { currentUser?: any }) {
     }
 
     else if (moduleMode === 'malote') {
-      headers = ["Produto", "Categoria", "Destino", "Estoque Atual (Loja)", "Vendas no Período", "Qtd a Enviar (Malote)"];
-      const filteredMalote = calculatedMalote.filter(item =>
-        (maloteCategoryFilter.length === 0 || maloteCategoryFilter.includes(item.category)) &&
-        item.modelo.toLowerCase().includes(maloteSearch.toLowerCase())
-      );
-      filteredMalote.forEach((prod: any) => {
-        prod.lojas.forEach((loja: any) => {
-          if (loja.sugestaoEnvio > 0) {
-            csvRows.push([`"${prod.modelo}"`, `"${prod.category}"`, `"${loja.loja}"`, loja.estoqueAtual, Math.round(loja.vendaPeriodo), loja.sugestaoEnvio].join(';'));
-          }
-        });
-      });
-      fileName = `Malote_CD_Taguatinga.csv`;
+      const codes = new Map<string, Set<string>>();
+      for (const item of operationalStockData) {
+        const key = normalizeStr(item.description);
+        const code = String(item.productCode || '').trim();
+        if (!key || !code) continue;
+        if (!codes.has(key)) codes.set(key,new Set());
+        codes.get(key)!.add(code);
+      }
+      const book = montarMalote(filteredMalote, startDate, endDate,
+        modelo => Array.from(codes.get(normalizeStr(modelo)) || []));
+      if (!book) return window.alert('Nenhum envio para os filtros selecionados.');
+      XLSX.writeFile(book, `Malote_CD_Taguatinga_${startDate}_a_${endDate}.xlsx`, {compression:true});
+      return;
     }
 
     else if (moduleMode === 'redistribution') {
@@ -1608,7 +1615,7 @@ export default function StockModule({ currentUser }: { currentUser?: any }) {
                 <button onClick={() => setModuleMode('predictive')} className={`shrink-0 rounded-lg font-bold uppercase transition-all ${moduleMode === 'stock' ? 'px-3 py-1.5 text-[10px]' : 'px-4 py-2 text-xs'} ${moduleMode === 'predictive' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-indigo-500'}`}>Ruptura</button>
               </div>
 
-              <button onClick={handleExport} className="p-2 bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 rounded-xl transition-all" title="Exportar Excel">
+              <button onClick={handleExport} className="p-2 bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 rounded-xl transition-all" title={moduleMode === 'malote' ? 'Exportar Excel por categoria' : 'Exportar Excel'}>
                 <Download size={18} />
               </button>
             </div>
@@ -2024,7 +2031,7 @@ export default function StockModule({ currentUser }: { currentUser?: any }) {
                     />
                   </div>
                   <MultiSelectDropdown
-                    options={uniqueCategories}
+                    options={maloteCategories}
                     selected={maloteCategoryFilter}
                     onChange={setMaloteCategoryFilter}
                     placeholder="Todas as Categorias"
@@ -2055,8 +2062,7 @@ export default function StockModule({ currentUser }: { currentUser?: any }) {
                 <div className="text-right">
                   <p className="text-[10px] font-bold text-slate-400 uppercase">Total a Despachar</p>
                   <p className="text-3xl font-black text-indigo-600">
-                    {calculatedMalote
-                      .filter(item => (maloteCategoryFilter.length === 0 || maloteCategoryFilter.includes(item.category)) && item.modelo.toLowerCase().includes(maloteSearch.toLowerCase()))
+                    {filteredMalote
                       .reduce((acc, item) => acc + (item.lojas?.reduce((sum: number, l: any) => sum + (l.sugestaoEnvio || 0), 0) || 0), 0)} un
                   </p>
                 </div>
@@ -2073,8 +2079,7 @@ export default function StockModule({ currentUser }: { currentUser?: any }) {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-50">
-                      {calculatedMalote
-                        .filter(item => (maloteCategoryFilter.length === 0 || maloteCategoryFilter.includes(item.category)) && item.modelo.toLowerCase().includes(maloteSearch.toLowerCase()))
+                      {filteredMalote
                         .map((item, idx) => {
                           const totalEnvio = item.lojas?.reduce((acc: number, l: any) => acc + (l.sugestaoEnvio || 0), 0) || 0;
                           return (
@@ -2107,8 +2112,7 @@ export default function StockModule({ currentUser }: { currentUser?: any }) {
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {calculatedMalote
-                    .filter(item => (maloteCategoryFilter.length === 0 || maloteCategoryFilter.includes(item.category)) && item.modelo.toLowerCase().includes(maloteSearch.toLowerCase()))
+                  {filteredMalote
                     .map((item, idx) => (
                       item.lojas?.filter((l: any) => l.sugestaoEnvio > 0).map((loja: any, lidx: number) => (
                         <div key={`${idx}-${lidx}`} className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-all relative overflow-hidden group">

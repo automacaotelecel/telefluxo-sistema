@@ -384,3 +384,341 @@
 .tf-tim-annual-chart .recharts-rectangle{cursor:pointer}
 .tf-tim-annual-chart{height:342px}
 @media(max-width:680px){.tf-tim-drill-controls .tf-tim-field{min-width:120px}.tf-tim-drill-total small{margin-left:0;flex-basis:100%}.tf-tim-bar-label{font-size:8px}}
+
+/* ==============================================================
+   TELEFLUXO / TIM — ETAPA 1 · DIREÇÃO VISUAL PREMIUM
+   Escopo restrito ao workspace TIM. Sem alteração de métricas ou API.
+   ============================================================== */
+.tf-tim-root{
+  --tim-bg:#f5f7fb;
+  --tim-border:#e3e9f2;
+  --tim-ink:#111b32;
+  --tim-muted:#687891;
+  background:var(--tim-bg);
+  color:var(--tim-ink);
+}
+.tf-tim-sidebar{
+  background:linear-gradient(165deg,#071942 0%,#0a2260 50%,#081737 100%);
+  border-right:1px solid #ffffff16;
+  box-shadow:6px 0 28px #071b3c14;
+}
+.tf-tim-brand{
+  height:91px;
+  padding:17px 15px 17px 19px;
+  border-bottom:1px solid #ffffff1c;
+}
+.tf-tim-brand-mark{
+  border-radius:15px;
+  width:48px;
+  height:48px;
+  box-shadow:0 8px 22px #0010325c;
+}
+.tf-tim-brand>div:nth-child(2)>strong{
+  font-size:16px;
+  font-weight:900;
+  letter-spacing:-.6px;
+}
+.tf-tim-brand>div:nth-child(2)>small{color:#aabfe9;letter-spacing:1.6px}
+.tf-tim-nav-label{
+  padding:27px 22px 11px;
+  font-size:9px;
+  color:#869fcd;
+  letter-spacing:2px;
+}
+.tf-tim-sidebar nav{gap:6px;padding:0 12px}
+.tf-tim-sidebar nav button{
+  min-height:46px;
+  border-radius:12px;
+  padding:12px 13px;
+  font-size:12.5px;
+  font-weight:700;
+  letter-spacing:.02em;
+  color:#c4d3ed;
+  transition:background .17s,color .17s,transform .17s;
+}
+.tf-tim-sidebar nav button>svg:first-child{opacity:.9;flex:none}
+.tf-tim-sidebar nav button:hover{
+  background:#ffffff15;
+  color:#fff;
+  transform:translateX(2px);
+}
+.tf-tim-sidebar nav button.active{
+  background:linear-gradient(110deg,#1243ac,#0b3392);
+  box-shadow:inset 3px 0 0 #eb0028,0 7px 18px #00000024;
+  color:#fff;
+}
+.tf-tim-side-bottom{border-top:1px solid #ffffff19;padding:15px 13px 19px}
+.tf-tim-profile{background:#ffffff0a;border:1px solid #ffffff13;border-radius:13px;padding:10px 8px}
+.tf-tim-avatar{background:#2455b8;border-radius:10px}
+.tf-tim-profile button:hover{color:#fff}
+.tf-tim-top{
+  height:66px;
+  background:#fff;
+  border-bottom:1px solid #e8edf5;
+  padding:0 clamp(18px,2.1vw,36px);
+  box-shadow:0 2px 14px #0b245009;
+}
+.tf-tim-top .tf-tim-breadcrumb{font-size:10px;color:#72839c;letter-spacing:.6px;font-weight:750}
+.tf-tim-top .tf-tim-breadcrumb b{background:#edf3ff;border-radius:6px;padding:5px 8px;color:#07328d}
+.tf-tim-top .tf-tim-secondary{border-radius:10px;padding:9px 13px}
+.tf-tim-sync-stamp{color:#61738c;font-size:10.5px;font-weight:600}
+.tf-tim-content{
+  gap:19px;
+  padding:clamp(18px,2.1vw,31px) clamp(16px,2.25vw,38px) 30px;
+  background:transparent;
+}
+.tf-tim-pagehead{margin:0 0 3px;gap:20px}
+.tf-tim-pagehead-copy{min-width:0}
+.tf-tim-pagehead .tf-tim-section-label{
+  font-size:10px;
+  font-weight:800;
+  letter-spacing:1.3px;
+  color:#174aa2;
+  margin-bottom:8px;
+}
+.tf-tim-pagehead-separator{color:#aab8ca;font-weight:500;margin:0 1px}
+.tf-tim-pagehead h1{font-size:clamp(26px,2.1vw,34px);font-weight:900;letter-spacing:-1.3px;line-height:1.16}
+.tf-tim-pagehead p{color:#718198;font-size:12px;margin-top:8px;font-weight:550}
+.tf-tim-pagehead .tf-tim-home-month{flex:0 0 188px}
+.tf-tim-pagehead .tf-tim-home-month select{
+  height:42px;
+  font-size:13px;
+  font-weight:750;
+  background:#fff;
+  border-radius:11px;
+  border-color:#dce5f0;
+  padding:8px 11px;
+  box-shadow:0 4px 12px #18325b08;
+}
+.tf-tim-pagehead .tf-tim-home-month>span{font-size:9px;color:#7a899e;letter-spacing:.8px}
+
+/* Filtros: primeira linha essencial + consultas avançadas quando necessárias */
+.tf-tim-content.tim-view-home .tf-tim-home-filters{
+  padding:17px 20px 15px;
+  border-radius:20px;
+  border-color:#e3e9f1;
+  box-shadow:0 9px 30px #1023430a;
+}
+.tf-tim-home-filter-heading{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  margin-bottom:14px;
+}
+.tf-tim-filter-title{display:flex;align-items:center;gap:9px;font-size:12px;color:#1a2944;font-weight:850;letter-spacing:.05px}
+.tf-tim-filter-title svg{color:#164bb2}
+.tf-tim-home-filter-heading .tf-tim-link{font-size:11px;margin:0;white-space:nowrap}
+.tf-tim-home-filters .tf-tim-filter-primary{display:grid;grid-template-columns:repeat(3,minmax(150px,1fr)) minmax(220px,1.3fr);align-items:end;gap:12px}
+.tf-tim-home-filters .tf-tim-filter-primary .tf-tim-field{min-width:0;width:100%}
+.tf-tim-home-filters .tf-tim-filter-primary .tf-tim-search{
+  margin:0;flex:none;max-width:none;width:100%;height:42px;
+  padding:8px 12px;border:1px solid #dce5f0;border-radius:11px;
+  background:#f8faff;color:#7386a3;
+}
+.tf-tim-home-filters .tf-tim-filter-primary .tf-tim-search input{color:#22314e;font-size:12px;font-weight:600}
+.tf-tim-home-filters .tf-tim-field>span{color:#6e7e95;font-size:9px;font-weight:800;letter-spacing:.7px}
+.tf-tim-home-filters .tf-tim-field select,.tf-tim-home-filters .tf-tim-field input{
+  height:42px;
+  background:#f8faff;
+  border:1px solid #dce5f0;
+  border-radius:11px;
+  padding:9px 12px;
+  font-size:12px;
+  color:#213450;
+}
+.tf-tim-home-filters .tf-tim-field select:hover,.tf-tim-home-filters .tf-tim-field input:hover{border-color:#b5c9e5}
+.tf-tim-home-filters .tf-tim-home-filter-bottom{
+  display:flex;
+  align-items:center;
+  justify-content:flex-start;
+  gap:15px;
+  padding-top:12px;
+  margin-top:13px;
+  border-top:1px solid #edf1f6;
+}
+.tf-tim-home-filters .tf-tim-home-filter-bottom>.tf-tim-check{font-size:11px;color:#53647c;white-space:nowrap}
+.tf-tim-advanced-filters{margin-left:auto;min-width:170px}
+.tf-tim-advanced-filters>summary{
+  display:flex;align-items:center;gap:8px;justify-content:flex-end;
+  cursor:pointer;list-style:none;
+  font-weight:750;font-size:11px;
+  color:#1146a4;
+  padding:5px 1px;
+  user-select:none;
+}
+.tf-tim-advanced-filters>summary::-webkit-details-marker{display:none}
+.tf-tim-advanced-filters>summary svg:last-child{transition:transform .17s}
+.tf-tim-advanced-filters[open]>summary svg:last-child{transform:rotate(180deg)}
+.tf-tim-home-filters .tf-tim-advanced-filters[open]{width:100%;flex:1 0 100%;margin-left:0}
+.tf-tim-home-filters .tf-tim-advanced-filters[open]>summary{justify-content:flex-start}
+.tf-tim-home-filters .tf-tim-filter-advanced{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(150px,1fr));
+  padding:17px 0 9px;
+  margin-top:10px;
+  border-top:1px solid #edf1f6;
+  gap:12px;
+}
+.tf-tim-home-filters .tf-tim-filter-advanced .tf-tim-field{min-width:0;width:100%}
+.tf-tim-home-filters .tf-tim-stock-filters{margin-top:8px;padding-top:13px;width:100%}
+.tf-tim-home-filters .tf-tim-stock-filters summary{color:#164bb2;font-size:11px}
+.tf-tim-home-filters .tf-tim-stock-filters .tf-tim-filter-main{padding-top:13px}
+
+/* Resumo gerencial: tipografia e acesso rápido a operações */
+.tf-tim-home-summary-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:4px 1px 0}
+.tf-tim-home-summary-head>div:first-child>span{
+  font-size:9px;letter-spacing:1.8px;font-weight:850;color:#1e53ac;
+}
+.tf-tim-home-summary-head h2{
+  font-size:21px;letter-spacing:-.65px;font-weight:850;color:#13223d;margin-top:5px;
+}
+.tf-tim-home-summary-head p{font-size:11px;color:#7b8aa0;margin-top:5px}
+.tf-tim-home-shortcuts{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+.tf-tim-home-shortcuts button{
+  border:1px solid #dce5f0;
+  background:#fff;
+  color:#304561;
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  padding:9px 11px;
+  border-radius:10px;
+  font-weight:750;font-size:11px;
+  box-shadow:0 2px 7px #0c284b06;
+  transition:background .15s,border-color .15s,color .15s;
+}
+.tf-tim-home-shortcuts button:hover{background:#eef4ff;border-color:#a9c4ed;color:#1147b4}
+.tf-tim-home-shortcuts button svg{opacity:.7}
+
+/* Uma métrica-âncora, outras quatro subordinadas: sem alterar cálculos. */
+.tf-tim-content.tim-view-home .tf-tim-overview-cards.home-kpis.tim-executive-kpis{
+  display:grid;
+  /* Vendas do dia primeiro; faturamento mensal continua em destaque na segunda coluna. */
+  grid-template-columns:minmax(0,1fr) minmax(0,2fr) repeat(3,minmax(0,1fr));
+  gap:12px;
+  align-items:stretch;
+}
+.tf-tim-content.tim-view-home .tf-tim-overview-card.tim-executive-card{
+  min-height:181px;
+  border-radius:18px;
+  padding:19px 18px;
+  border:1px solid #e2e9f3;
+  background:#fff;
+  box-shadow:0 8px 26px #10284b0c;
+  transition:box-shadow .15s,border-color .15s;
+}
+.tf-tim-content.tim-view-home .tf-tim-overview-card.tim-executive-card:hover{border-color:#c6d6ee;box-shadow:0 12px 32px #142d520e}
+.tf-tim-content.tim-view-home .tf-tim-overview-card.tim-executive-card>div:first-child>span{
+  color:#657995;font-size:10px;font-weight:850;letter-spacing:.35px;
+}
+.tf-tim-content.tim-view-home .tf-tim-overview-card.tim-executive-card>div:first-child>svg{
+  background:#edf3ff;color:#1748a8;border-radius:10px;
+  width:16px;height:16px;padding:8px;
+}
+.tf-tim-content.tim-view-home .tf-tim-overview-card.tim-executive-card>strong{
+  font-size:clamp(18px,1.5vw,28px);
+  line-height:1.15;
+  letter-spacing:-.85px;
+  margin-top:20px;
+  color:#14213b;
+  font-weight:900;
+}
+.tf-tim-content.tim-view-home .tf-tim-overview-card.tim-executive-card>p{color:#7b89a0;font-size:10px;margin-top:9px}
+.tf-tim-content.tim-view-home .tf-tim-overview-card.tim-executive-card.tim-executive-primary{
+  background:linear-gradient(125deg,#071b51 0%,#0738ac 100%);
+  border-color:#102f88;
+  box-shadow:0 13px 30px #07338c30;
+}
+.tf-tim-content.tim-view-home .tim-executive-primary>div:first-child>span{color:#bed7ff!important;font-size:11px!important}
+.tf-tim-content.tim-view-home .tim-executive-primary>div:first-child>svg{background:#ffffff1e!important;color:#fff!important}
+.tf-tim-content.tim-view-home .tim-executive-primary>strong{color:#fff!important;font-size:clamp(26px,2.1vw,36px)!important;white-space:normal}
+.tf-tim-content.tim-view-home .tim-executive-primary>p{color:#c6d9f7!important}
+.tf-tim-content.tim-view-home .tim-executive-primary .tf-tim-burst-line{border-top-color:#ffffff30}
+.tf-tim-content.tim-view-home .tim-executive-primary .tf-tim-burst-line *{color:#fff}
+.tf-tim-content.tim-view-home .tim-executive-operations .tim-mini-grid{gap:7px}
+.tf-tim-content.tim-view-home .tim-executive-operations .tim-mini-grid>button,
+.tf-tim-content.tim-view-home .tim-executive-operations .tim-mini-grid>div{background:#f4f7fc;border-radius:9px}
+
+/* Consistência dos painéis e rankings sem alterar lógica. */
+.tf-tim-content.tim-view-home .tf-tim-panel{
+  border:1px solid #e2e9f2;
+  border-radius:19px;
+  background:#fff;
+  box-shadow:0 8px 26px #0e285008;
+}
+.tf-tim-content.tim-view-home .tf-tim-panel-head{padding:20px 20px 12px;gap:15px}
+.tf-tim-content.tim-view-home .tf-tim-panel-head h2{font-size:16px;letter-spacing:-.4px;color:#13223c;font-weight:850}
+.tf-tim-content.tim-view-home .tf-tim-panel-head p{font-size:11px;color:#8190a4}
+.tf-tim-content.tim-view-home .tf-tim-panel-eyebrow{color:#2756ad;font-size:9px;letter-spacing:1.2px}
+.tf-tim-content.tim-view-home .tf-tim-home-insights{gap:12px}
+.tf-tim-content.tim-view-home .tf-tim-operational-grid{gap:9px;padding:12px 18px 16px}
+.tf-tim-content.tim-view-home .tf-tim-operational-grid>div{background:#f6f8fc;border-radius:12px;padding:14px}
+.tf-tim-content.tim-view-home .tf-tim-horizontal-rank{padding:8px 18px 18px}
+.tf-tim-content.tim-view-home .tf-tim-horizontal-row{min-height:34px;border-bottom:1px solid #edf1f6}
+.tf-tim-content.tim-view-home .tf-tim-horizontal-name b{font-size:11px;font-weight:760;color:#283652}
+.tf-tim-content.tim-view-home .tf-tim-horizontal-row>strong{font-size:11px;font-weight:850;color:#12213e}
+.tf-tim-content.tim-view-home .tf-tim-horizontal-plot i{border-radius:4px;background:#1c4bb0}
+.tf-tim-home-comparison{border:1px solid #e2e9f2;background:#fff;border-radius:16px;padding:16px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;box-shadow:0 4px 18px #0c234a08}
+.tf-tim-home-comparison>span{font-size:10px;color:#6a7d9b;font-weight:850;letter-spacing:1.4px}
+.tf-tim-home-comparison button{font-size:11px}
+
+@media(max-width:1580px){
+  .tf-tim-content.tim-view-home .tf-tim-overview-cards.home-kpis.tim-executive-kpis{grid-template-columns:repeat(6,minmax(0,1fr))}
+  .tf-tim-content.tim-view-home .tim-executive-primary{grid-column:span 2}
+  .tf-tim-content.tim-view-home .tim-executive-today{grid-column:span 1}
+  .tf-tim-content.tim-view-home .tf-tim-overview-card.tim-executive-card:not(.tim-executive-primary):not(.tim-executive-today){grid-column:span 1}
+  .tf-tim-content.tim-view-home .tim-executive-operations{grid-column:span 1!important}
+}
+@media(max-width:1330px){
+  .tf-tim-home-filters .tf-tim-filter-primary{grid-template-columns:repeat(3,minmax(150px,1fr))}
+  .tf-tim-home-filters .tf-tim-filter-primary .tf-tim-search{grid-column:1/-1}
+  .tf-tim-content.tim-view-home .tf-tim-overview-cards.home-kpis.tim-executive-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .tf-tim-content.tim-view-home .tim-executive-primary{grid-column:span 2}
+  .tf-tim-content.tim-view-home .tim-executive-today{grid-column:span 2}
+  .tf-tim-content.tim-view-home .tf-tim-overview-card.tim-executive-card:not(.tim-executive-primary):not(.tim-executive-today){grid-column:span 1}
+  .tf-tim-content.tim-view-home .tim-executive-operations{grid-column:span 1!important}
+  .tf-tim-home-filters .tf-tim-filter-advanced{grid-template-columns:repeat(2,minmax(160px,1fr))}
+}
+@media(max-width:900px){
+  .tf-tim-top{height:60px;padding:0 15px}
+  .tf-tim-sync-stamp{max-width:210px;overflow:hidden;text-overflow:ellipsis}
+  .tf-tim-sidebar.mobile-open{box-shadow:10px 0 45px #05132a70}
+  .tf-tim-content{padding:19px 16px 24px}
+  .tf-tim-home-filters .tf-tim-filter-primary{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tf-tim-home-filters .tf-tim-filter-primary .tf-tim-search{grid-column:1/-1}
+  .tf-tim-content.tim-view-home .tf-tim-overview-cards.home-kpis.tim-executive-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tf-tim-content.tim-view-home .tim-executive-primary{grid-column:1/-1}
+  .tf-tim-content.tim-view-home .tim-executive-today{grid-column:1/-1}
+  .tf-tim-content.tim-view-home .tf-tim-overview-card.tim-executive-card:not(.tim-executive-primary):not(.tim-executive-today){grid-column:auto}
+  .tf-tim-content.tim-view-home .tim-executive-operations{grid-column:1/-1!important}
+}
+@media(max-width:620px){
+  .tf-tim-content{gap:14px;padding:15px 12px 20px}
+  .tf-tim-pagehead{flex-direction:column;align-items:stretch;gap:12px}
+  .tf-tim-pagehead h1{font-size:27px}
+  .tf-tim-pagehead .tf-tim-home-month{flex:none;width:100%}
+  .tf-tim-top .tf-tim-breadcrumb{font-size:9px}
+  .tf-tim-sync-stamp{display:none}
+  .tf-tim-content.tim-view-home .tf-tim-home-filters{padding:14px;border-radius:15px}
+  .tf-tim-home-filters .tf-tim-filter-primary{grid-template-columns:1fr 1fr;gap:10px}
+  .tf-tim-home-filters .tf-tim-filter-primary>.tf-tim-field:nth-child(3){grid-column:1/-1}
+  .tf-tim-home-filters .tf-tim-filter-advanced{grid-template-columns:1fr}
+  .tf-tim-home-filters .tf-tim-home-filter-bottom{align-items:flex-start}
+  .tf-tim-advanced-filters{flex:1 0 100%;margin:0}
+  .tf-tim-advanced-filters>summary{justify-content:flex-start}
+  .tf-tim-home-shortcuts{width:100%}
+  .tf-tim-home-shortcuts button{flex:1 1 0;padding:9px 7px;font-size:10px}
+  .tf-tim-content.tim-view-home .tf-tim-overview-card.tim-executive-card{padding:14px;min-height:142px}
+  .tf-tim-content.tim-view-home .tf-tim-overview-card.tim-executive-card>strong{font-size:19px;margin-top:13px}
+  .tf-tim-content.tim-view-home .tim-executive-primary>strong{font-size:29px!important}
+  .tf-tim-content.tim-view-home .tf-tim-home-insights{grid-template-columns:1fr}
+}
+@media(max-width:390px){
+  .tf-tim-home-filters .tf-tim-filter-primary{grid-template-columns:1fr}
+  .tf-tim-home-filters .tf-tim-filter-primary>.tf-tim-field:nth-child(3){grid-column:auto}
+  .tf-tim-content.tim-view-home .tf-tim-overview-cards.home-kpis.tim-executive-kpis{grid-template-columns:1fr}
+  .tf-tim-content.tim-view-home .tim-executive-primary,
+  .tf-tim-content.tim-view-home .tim-executive-operations{grid-column:1/-1!important}
+}
+@media(prefers-reduced-motion:reduce){
+  .tf-tim-sidebar nav button,.tf-tim-home-shortcuts button,.tf-tim-advanced-filters>summary svg:last-child{transition:none}
+}
