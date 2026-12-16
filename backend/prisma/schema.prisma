@@ -113,7 +113,8 @@ model Stock {
   salePrice       Float
   averageCost     Float
   acquisitionCost Float?
-  updatedAt       DateTime @updatedAt
+  priceListEntryDate String?
+  updatedAt DateTime @updatedAt
   serial          String?
   barcode         String?
   emLinha         String?

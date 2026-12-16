@@ -5,6 +5,7 @@ const prisma = new PrismaClient();
 const REQUIRED_COLUMNS = {
   Stock: [
     ['acquisitionCost', 'REAL'],
+    ['priceListEntryDate', 'TEXT'],
     ['stockType', "TEXT NOT NULL DEFAULT 'ESTOQUE'"],
     ['barcode', 'TEXT'],
   ],

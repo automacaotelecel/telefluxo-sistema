@@ -6,6 +6,7 @@ type StockRow = {
   cnpj: string; storeName: string; productCode: string; reference: string;
   description: string; category: string; quantity: number; costPrice: number;
   salePrice: number; averageCost: number; acquisitionCost: number;
+  priceListEntryDate: string | null;
   serial: string; barcode: string; emLinha: string; cluster: string; stockType: string;
 };
 type Run = { id: string; state: string; expectedRows: number; expectedBatches: number;
@@ -18,6 +19,18 @@ class SyncError extends Error {
 const bad = (message: string): never => { throw new SyncError(400, message); };
 const conflict = (message: string): never => { throw new SyncError(409, message); };
 const cnpj = (v: unknown) => String(v ?? '').replace(/\D/g, '');
+// A data é civil (dia/mês/ano), não um instante UTC do último sync.
+export function normalizePriceListEntryDate(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!match) return null;
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1) return null;
+  const verified = new Date(Date.UTC(year, month - 1, day));
+  return verified.getUTCFullYear() === year && verified.getUTCMonth() === month - 1 &&
+    verified.getUTCDate() === day ? text : null;
+}
 const ttl = 6 * 60 * 60 * 1000;
 const runId = (v: unknown): string => {
   if (typeof v !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) return bad('ID de carga inválido.');
@@ -170,11 +183,12 @@ export function registerAtomicStockSync(app: Express, prisma: PrismaClient,
       const now = Date.now();
       await tx.$executeRaw`DELETE FROM "Stock"`;
       const inserted = await tx.$executeRaw`INSERT INTO "Stock"
-        (id,cnpj,storeName,productCode,reference,description,category,quantity,costPrice,salePrice,averageCost,acquisitionCost,updatedAt,serial,barcode,emLinha,cluster,stockType)
+        (id,cnpj,storeName,productCode,reference,description,category,quantity,costPrice,salePrice,averageCost,acquisitionCost,priceListEntryDate,updatedAt,serial,barcode,emLinha,cluster,stockType)
         SELECT json_extract(payload,'$.id'),json_extract(payload,'$.cnpj'),json_extract(payload,'$.storeName'),
           json_extract(payload,'$.productCode'),json_extract(payload,'$.reference'),json_extract(payload,'$.description'),
           json_extract(payload,'$.category'),quantity,json_extract(payload,'$.costPrice'),json_extract(payload,'$.salePrice'),
-          json_extract(payload,'$.averageCost'),json_extract(payload,'$.acquisitionCost'),${now},serial,
+          json_extract(payload,'$.averageCost'),json_extract(payload,'$.acquisitionCost'),
+          json_extract(payload,'$.priceListEntryDate'),${now},serial,
           json_extract(payload,'$.barcode'),json_extract(payload,'$.emLinha'),json_extract(payload,'$.cluster'),json_extract(payload,'$.stockType')
         FROM "_StockSyncRow" WHERE runId=${id}`;
       if (Number(inserted)!==count) throw new Error('Quantidade inserida diverge da staging.');

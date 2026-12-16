@@ -38,6 +38,7 @@ type PdfItem = {
   refCampanha: string;
   campanha: string;
   tipoCampanha: string;
+  produtoCarta: DiscountProductType;
   inicio: string;
   termino: string;
   modeloPdf: string;
@@ -79,6 +80,12 @@ type StockRow = {
   custoTotal: number;
   lojas: string[];
   status: string;
+  priceListTotal: number;
+  priceListQuantity: number;
+  priceListHistoricalQty: number;
+  priceListMissingDateQty: number;
+  priceListFallbackQty: number;
+  priceListZeroQty: number;
 };
 
 type SaleAgg = {
@@ -100,6 +107,8 @@ type PendingComparativoData = {
   stockRows: any[];
   priceRows: any[];
   priceGuideRows: any[];
+  historicalPriceList: HistoricalPriceList | null;
+  priceListError: string;
   salesRows: any[];
 };
 
@@ -589,6 +598,192 @@ const fetchPriceGuideSheet = async () => {
   }
 };
 
+// PRICE_LIST histórica: mesma planilha, outra aba. A chave do Excel é
+// descrição comercial (I) + mês (C) + ano (B); SELLIN é a coluna J.
+const PRICE_LIST_SHEET_CSV_URL =
+  'https://docs.google.com/spreadsheets/d/1yInC46qAWka0S69njfFoXzJpYO4c1xVR_z3eEWBhkR4/export?format=csv&gid=384215689';
+const PRICE_LIST_CACHE_TTL_MS = 10 * 60 * 1000;
+
+const PRICE_LIST_MONTHS = ['JAN','FEV','MAR','ABR','MAI','JUN','JUL','AGO','SET','OUT','NOV','DEZ'];
+const monthNumber = (raw: unknown): number => {
+  const key = normalizeHeader(raw).replace(/\./g, '');
+  if (/^\d{1,2}$/.test(key)) {
+    const n = Number(key); return n >= 1 && n <= 12 ? n : 0;
+  }
+  const short = key.slice(0, 3);
+  return PRICE_LIST_MONTHS.indexOf(short) + 1;
+};
+const priceListDescriptionKey = (value: unknown) =>
+  normalizeHeader(value).replace(/(\d)\s+(GB|TB)\b/g, '$1$2');
+const priceListSkuKey = (value: unknown) => normalizeReference(String(value ?? ''));
+const historicalKey = (desc: string, period: string) => desc + '|' + period;
+const datePeriod = (raw: unknown): string => {
+  if (raw == null || raw === '') return '';
+  const value = String(raw).trim();
+  // Não usar updatedAt, data de cadastro ou movimentação inferida.
+  const iso = value.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/);
+  const br = value.match(/^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})(?:$|[T ])/);
+  let year = 0, month = 0, day = 0;
+  if (iso) { year = Number(iso[1]); month = Number(iso[2]); day = Number(iso[3]); }
+  else if (br) { year = Number(br[3]); month = Number(br[2]); day = Number(br[1]); }
+  else return '';
+  if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1) return '';
+  const check = new Date(Date.UTC(year,month-1,day));
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month-1 || check.getUTCDate() !== day) return '';
+  return String(year) + '-' + String(month).padStart(2,'0');
+};
+const historicalMoney = (raw: unknown): number | null => {
+  if (typeof raw === 'number') return Number.isFinite(raw) && raw >= 0 ? raw : null;
+  const value = String(raw ?? '').replace(/R\$/gi, '').replace(/\s/g, '').trim();
+  if (!value) return 0; // VLOOKUP de célula vazia no Excel retorna zero.
+  if (!/^[\d.,]+$/.test(value)) return null;
+  const hasComma = value.includes(',');
+  const hasDot = value.includes('.');
+  let normalized = value;
+  if (hasComma && hasDot) normalized = value.lastIndexOf(',') > value.lastIndexOf('.') ? value.replace(/\./g,'').replace(',','.') : value.replace(/,/g,'');
+  else if (hasComma) normalized = value.replace(',','.');
+  else if (/^\d{1,3}(?:\.\d{3})+$/.test(value)) normalized = value.replace(/\./g,'');
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+};
+
+type HistoricalPriceList = {
+  byModelPeriod: Map<string, number | null>;
+  byCanonical: Map<string, Set<string>>;
+  byDisplayPeriod: Map<string, Set<string>>;
+  bySkuPeriod: Map<string, Set<string>>;
+  bySku: Map<string, Set<string>>;
+  byDisplay: Map<string, Set<string>>;
+};
+const addPriceListAlias = (map: Map<string, Set<string>>, key: string, desc: string) => {
+  if (!key || !desc) return;
+  const found = map.get(key);
+  if (found) found.add(desc);
+  else map.set(key, new Set([desc]));
+};
+const singlePriceListAlias = (values?: Set<string>): string =>
+  values?.size === 1 ? [...values][0] : '';
+
+const buildHistoricalPriceList = (rows: unknown[][]): HistoricalPriceList => {
+  const result: HistoricalPriceList = { byModelPeriod: new Map(), byCanonical:new Map(), byDisplayPeriod:new Map(), bySkuPeriod: new Map(), bySku: new Map(), byDisplay: new Map() };
+  const headers = rows[0] || [];
+  // B/C/E/H/I/J: valida a estrutura; A pode ser fórmula concatenada.
+  if (!String(headers[0] ?? '').trim() || normalizeHeader(headers[1]) !== 'ANO' || normalizeHeader(headers[2]) !== 'MES' ||
+      normalizeHeader(headers[4]) !== 'SKU' ||
+      !/^DESCRICAO\s*2$/.test(normalizeHeader(headers[8])) ||
+      !/^SELL\s*IN$/.test(normalizeHeader(headers[9]))) {
+    throw new Error('Cabeçalhos inválidos na aba PRICE_LIST (esperado ANO, MÊS, SKU, DESCRIÇÃO 2 e SELLIN nas colunas B,C,E,I,J).');
+  }
+  for (const row of rows.slice(1)) {
+    const year = Number(row[1]);
+    const month = monthNumber(row[2]);
+    const sku = priceListSkuKey(row[4]);
+    const desc = String(row[8] ?? "").toUpperCase();
+    const price = historicalMoney(row[9]);
+    if (!Number.isInteger(year) || year < 2000 || year > 2100 || !month || !desc) continue;
+    const period = String(year) + '-' + String(month).padStart(2,'0');
+    const key = String(row[0] ?? "").toUpperCase();
+    if (!key) continue;
+    addPriceListAlias(result.byCanonical,priceListDescriptionKey(desc),desc);
+    // Uma linha #N/A deve continuar sendo a primeira ocorrência, e levar
+    // ao fallback da coluna V, exatamente como IFERROR no Excel.
+    // PROCV no Excel usa a PRIMEIRA ocorrência da chave, sem calcular
+    // uma média dos preços duplicados por tamanhos/cores.
+    if (!result.byModelPeriod.has(key)) result.byModelPeriod.set(key,price);
+    addPriceListAlias(result.bySkuPeriod,historicalKey(sku,period),desc);
+    addPriceListAlias(result.bySku,sku,desc);
+    addPriceListAlias(result.byDisplayPeriod,historicalKey(priceListDescriptionKey(row[7]),period),desc);
+    addPriceListAlias(result.byDisplay,priceListDescriptionKey(row[7]),desc);
+    addPriceListAlias(result.byDisplay,priceListDescriptionKey(desc),desc);
+  }
+  if (!result.byModelPeriod.size) throw new Error('A aba PRICE_LIST não contém preços históricos válidos.');
+  return result;
+};
+
+let historicalPriceListCache: { data: HistoricalPriceList; expires: number } | null = null;
+let historicalPriceListInFlight: Promise<HistoricalPriceList> | null = null;
+const fetchHistoricalPriceList = async (): Promise<HistoricalPriceList> => {
+  if (historicalPriceListCache && historicalPriceListCache.expires > Date.now()) return historicalPriceListCache.data;
+  if (historicalPriceListInFlight) return historicalPriceListInFlight;
+  historicalPriceListInFlight = (async () => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    try {
+      const response = await fetch(PRICE_LIST_SHEET_CSV_URL,{cache:'no-store',signal:controller.signal});
+      if (!response.ok) throw new Error('Não foi possível ler PRICE_LIST (HTTP ' + response.status + ').');
+      const csv = await response.text();
+      const book = XLSX.read(csv,{type:'string',raw:true});
+      const sheet = book.Sheets[book.SheetNames[0]];
+      if (!sheet) throw new Error('A aba PRICE_LIST está vazia ou não está acessível.');
+      const values = XLSX.utils.sheet_to_json(sheet,{header:1,defval:'',blankrows:false,raw:true}) as unknown[][];
+      const data = buildHistoricalPriceList(values);
+      historicalPriceListCache = {data,expires:Date.now()+PRICE_LIST_CACHE_TTL_MS};
+      return data;
+    } finally { clearTimeout(timeout); historicalPriceListInFlight = null; }
+  })();
+  return historicalPriceListInFlight;
+};
+
+const resolveStockPriceList = (item: any, index: HistoricalPriceList) => {
+  // Campo dedicado à DATA ENTRADA usada no comparativo. Não substituir
+  // pela data de sincronização nem por uma data de compra não confirmada.
+  const period = datePeriod(item.priceListEntryDate ?? item.DATA_ENTRADA ?? item.dataEntrada);
+  const fallback = historicalMoney(item.salePrice ?? item.PRECO_VENDA);
+  if (!period) return {price: fallback, historical:false, missingDate:true};
+  const sku = priceListSkuKey(item.reference ?? item.REFERENCIA ?? item.SKU);
+  const rawDesc = String(item.description ?? item.DESCRICAO ?? item['DESCRIÇÃO 2'] ?? '');
+  const explicit = String(item.priceListDescription ?? item['DESCRIÇÃO2'] ?? item['DESCRIÇÃO 2'] ?? item.descricao2 ?? '').toUpperCase();
+  const rawKey = priceListDescriptionKey(rawDesc);
+  const formatted = priceListDescriptionKey(formatModelWithoutColor(rawDesc));
+  // Busca o prefixo comercial mais específico da descrição de estoque:
+  // "TAB ... 128GB WIFI PRATA" não pode virar simplesmente "128GB".
+  const tokens = rawKey.split(' ');
+  let canonicalPrefix = '';
+  const canonicalFor = (key: string) => {
+    const choices = index.byCanonical.get(key);
+    return choices?.has(key) ? key : singlePriceListAlias(choices);
+  };
+  while (tokens.length && !canonicalPrefix) {
+    canonicalPrefix = canonicalFor(tokens.join(' '));
+    tokens.pop();
+  }
+  const candidates = [
+    explicit,
+    canonicalPrefix,
+    singlePriceListAlias(index.byDisplayPeriod.get(historicalKey(rawKey,period))),
+    sku ? singlePriceListAlias(index.bySkuPeriod.get(historicalKey(sku,period))) : '',
+    canonicalFor(formatted),
+    singlePriceListAlias(index.byDisplay.get(rawKey)),
+    singlePriceListAlias(index.byDisplay.get(formatted)),
+    sku ? singlePriceListAlias(index.bySku.get(sku)) : '',
+  ].filter(Boolean);
+  const desc = candidates[0];
+  if (desc) {
+    // Igual à coluna AO do Excel: descrição + abreviação do mês + ano.
+    // Respeita a chave da coluna A, inclusive períodos que não existem.
+    const month = Number(period.slice(5,7));
+    const key = desc + PRICE_LIST_MONTHS[month-1] + period.slice(0,4);
+    const price = index.byModelPeriod.get(key);
+    if (price != null) return {price,historical:true,missingDate:false};
+  }
+  return {price:fallback,historical:false,missingDate:false};
+};
+
+const getStockPriceList = (stock: StockRow | undefined, priceGuide: PriceGuideRow | undefined, precoSamsung: number, index: HistoricalPriceList | null) => {
+  if (stock && index && stock.priceListMissingDateQty >= stock.quantidade && stock.quantidade > 0) {
+    return {value:priceGuide?.precoSamsungPriceList || precoSamsung,source:"PRICE_LIST sem DATA ENTRADA — guia/original mantido"};
+  }
+  if (stock && index && stock.priceListQuantity > 0) {
+    return {
+      value:stock.priceListTotal/stock.priceListQuantity,
+      source:'PRICE_LIST: '+formatNumber(stock.priceListHistoricalQty)+' un. históricas · '+formatNumber(stock.priceListFallbackQty)+' un. preço venda · '+formatNumber(stock.priceListMissingDateQty)+' un. sem data · '+formatNumber(stock.priceListZeroQty)+' un. sem preço positivo',
+    };
+  }
+  return index
+    ? {value:precoSamsung,source:'PRICE_LIST sem valores positivos — fallback Samsung original'}
+    : {value:priceGuide?.precoSamsungPriceList || precoSamsung,source:priceGuide?.origemPriceList || 'Fallback Samsung original'};
+};
+
 const buildPriceGuideMap = (rows: any[]) => {
   const byDesc = new Map<string, PriceGuideRow>();
   const byVariant = new Map<string, PriceGuideRow>();
@@ -804,7 +999,7 @@ const extractTitleFromLines = (lines: string[]) => {
     const line = normalizeLine(lines[i]);
     if (!line) continue;
     if (/^(Produto|Modelo|Period|Período|Verba unit\.|Quantidade|\*?Verba Max\.|Início|Término)$/i.test(line)) break;
-    if (/^SMART PHONE\b/i.test(line)) break;
+    if (/^(SMART\s*PHONE|WEARABLE|TABLET|COMPUTER|ACCESSOR(?:Y|IES)|HA\s*:\s*HTS|CTV\s*:\s*COLOR TV)\b/i.test(line)) break;
     collected.push(line);
   }
 
@@ -816,7 +1011,7 @@ const extractPdfContent = async (file: File) => {
   const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
   const lines: string[] = [];
   const allTextParts: string[] = [];
-  const pagesToRead = Math.min(pdf.numPages, 2);
+  const pagesToRead = pdf.numPages;
 
   for (let pageNumber = 1; pageNumber <= pagesToRead; pageNumber++) {
     const page = await pdf.getPage(pageNumber);
@@ -850,6 +1045,7 @@ const extractPdfContent = async (file: File) => {
 const parseItemsFromText = (fullText: string) => {
   const items: Array<{
     modelo: string;
+    produtoCarta: DiscountProductType;
     inicio: string;
     termino: string;
     verbaUnitaria: number;
@@ -858,33 +1054,43 @@ const parseItemsFromText = (fullText: string) => {
   }> = [];
 
   const normalized = normalizeLine(fullText)
-    .replace(/BSM\s+-\s+/g, 'BSM-')
-    .replace(/BSM\s+/g, 'BSM-');
+    .replace(/BSM\s*-\s*/gi, 'BSM-')
+    .replace(/\bBSM\s+(?=[A-Z]\d{3})/gi, 'BSM-')
+    .replace(/\b(NP[A-Z0-9]+-)\s+(?=[A-Z0-9])/gi, '$1');
 
-  const patterns = [
-    /(?:SMART PHONE\s+)?(BSM-[A-Z]\d{3}[A-Z0-9\/-]+)\s+(\d{2}\.\d{2}\.\d{4})\s+(\d{2}\.\d{2}\.\d{4})\s+([\d\.,]+)\s+(\d+)\s+([\d\.,]+)/gi,
-    /(?:SMART PHONE\s+)?(?:BSM-)?([A-Z]\d{3}[A-Z0-9\/-]+)\s+(\d{2}\.\d{2}\.\d{4})\s+(\d{2}\.\d{2}\.\d{4})\s+([\d\.,]+)\s+(\d+)\s+([\d\.,]+)/gi,
-  ];
+  // O prefixo de categoria é preservado quando consta na carta.
+  // O sufixo do BSM é opcional: R530/R630/R640 são nomenclaturas válidas.
+  // Mantém suporte às cartas antigas sem a categoria junto ao SKU.
+  const pattern = /(?:^|\s)(?:(SMART\s*PHONE|WEARABLE|TABLET|COMPUTER|ACCESSOR(?:Y|IES)|HA\s*:\s*HTS|CTV\s*:\s*COLOR TV)\s+)?((?:BSM-)?[A-Z]\d{3}[A-Z0-9\/-]*|NP[A-Z0-9]+-[A-Z0-9]+)\s+(\d{2}\.\d{2}\.\d{4})\s+(\d{2}\.\d{2}\.\d{4})\s+([\d.,]+)\s+(\d+)\s+([\d.,]+)/gi;
 
-  for (const pattern of patterns) {
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(normalized)) !== null) {
-      const rawModel = match[1].startsWith('BSM-') ? match[1] : `BSM-${match[1]}`;
-      const modelo = normalizeBasicModel(rawModel);
-      if (!modelo) continue;
+  for (const match of normalized.matchAll(pattern)) {
+    const modeloBruto = match[2].toUpperCase();
+    const notebook = /^NP[A-Z0-9]+-[A-Z0-9]+$/.test(modeloBruto);
+    const modelo = notebook ? modeloBruto : normalizeBasicModel(modeloBruto);
+    if (!modelo) continue;
 
-      const exists = items.some((item) => item.modelo === modelo && item.inicio === match![2] && item.termino === match![3]);
-      if (exists) continue;
+    const item = {
+      modelo,
+      produtoCarta: notebook ? 'COMPUTER' as const : resolveDiscountProductType(match[1] || '', ''),
+      inicio: match[3],
+      termino: match[4],
+      verbaUnitaria: parseMoneyBR(match[5]),
+      quantidade: Number(match[6]) || 0,
+      verbaTotal: parseMoneyBR(match[7]),
+    };
 
-      items.push({
-        modelo,
-        inicio: match[2],
-        termino: match[3],
-        verbaUnitaria: parseMoneyBR(match[4]),
-        quantidade: Number(match[5]) || 0,
-        verbaTotal: parseMoneyBR(match[6]),
-      });
+    const existing = items.find((r) => r.modelo === modelo && r.inicio === item.inicio && r.termino === item.termino);
+    if (existing) {
+      if (existing.verbaUnitaria !== item.verbaUnitaria || existing.quantidade !== item.quantidade ||
+          existing.verbaTotal !== item.verbaTotal ||
+          (existing.produtoCarta !== 'UNKNOWN' && item.produtoCarta !== 'UNKNOWN' && existing.produtoCarta !== item.produtoCarta)) {
+        throw new Error('Linhas conflitantes na carta para ' + modelo + '. Confira a versão do PDF.');
+      }
+      if (existing.produtoCarta === 'UNKNOWN') existing.produtoCarta = item.produtoCarta;
+      continue;
     }
+
+    items.push(item);
   }
 
   return items;
@@ -901,11 +1107,29 @@ const parseCampaignFromPdf = async (file: File): Promise<PdfItem[]> => {
   const tipoCampanha = normalizeLine(lines[0] || 'CAMPANHA');
 
   const rawItems = parseItemsFromText(fullText);
+  if (!rawItems.length) throw new Error('Nenhuma linha de campanha identificada em ' + file.name + '. Confira o PDF.');
+
+  // Quando a carta traz um único total declarado, concilia os centavos
+  // antes de montar o comparativo. Assim uma leitura parcial não passa
+  // silenciosamente como uma carta válida.
+  const printedTotals = new Set(
+    Array.from(fullText.matchAll(/\bVerba\s+Max\.?\s+Total\s*(?:\(R\$\))?\s*:?\s*(?:R\$\s*)?([\d.]+,\d{2})(?![\d.,])/gi),
+      (match) => Math.round(parseMoneyBR(match[1]) * 100))
+  );
+  if (printedTotals.size === 1) {
+    const declared = [...printedTotals][0];
+    const extracted = rawItems.reduce((sum, item) => sum + Math.round(item.verbaTotal * 100), 0);
+    if (extracted !== declared) {
+      throw new Error('Leitura incompleta em ' + file.name + ': total da carta ' +
+        formatMoney(declared / 100) + ', total lido ' + formatMoney(extracted / 100) + '. Confira o PDF.');
+    }
+  }
   return rawItems.map((item) => ({
     arquivo: file.name,
     refCampanha,
     campanha,
     tipoCampanha,
+    produtoCarta: item.produtoCarta,
     inicio: item.inicio,
     termino: item.termino,
     modeloPdf: item.modelo,
@@ -934,7 +1158,33 @@ const buildTraducaoMap = (rows: any[]) => {
   return map;
 };
 
-const buildStockMap = (records: any[]) => {
+// Reaproveita o cadastro comercial já carregado no comparativo, para
+// que um SKU com nome abreviado no estoque use a DESCRIÇÃO 2 correta.
+const buildPriceListNames = (translations: Iterable<TraducaoMkt>, guide: PriceGuideRow[]) => {
+  const strict = new Map<string,Set<string>>();
+  const variants = new Map<string,Set<string>>();
+  const add = (reference: string, description: string) => {
+    const canonical = String(description || '').trim().toUpperCase();
+    if (!reference || !canonical) return;
+    addPriceListAlias(strict,productStrictVariantKey(reference,canonical),canonical);
+    addPriceListAlias(variants,productVariantKey(reference,canonical),canonical);
+  };
+  for (const row of translations) add(row.referencia2,row.descricao2);
+  // O guia serve de complemento, não sobrescreve a tradução comercial.
+  const translatedKeys = new Set(variants.keys());
+  for (const row of guide) {
+    const key = productVariantKey(row.referencia,row.descricao);
+    if (!translatedKeys.has(key)) add(row.referencia,row.descricao);
+  }
+  return (item: any) => {
+    const reference = item.reference || item.REFERENCIA || item.referencia2 || '';
+    const desc = item.description || item.DESCRICAO || '';
+    return singlePriceListAlias(strict.get(productStrictVariantKey(reference,desc))) ||
+      singlePriceListAlias(variants.get(productVariantKey(reference,desc)));
+  };
+};
+
+const buildStockMap = (records: any[], historicalPriceList: HistoricalPriceList | null = null, resolveName?: (item:any)=>string) => {
   const grouped = new Map<string, StockRow>();
 
   records.forEach((item) => {
@@ -981,6 +1231,12 @@ const buildStockMap = (records: any[]) => {
         quantidade: 0,
         custoMedio: 0,
         custoTotal: 0,
+        priceListTotal: 0,
+        priceListQuantity: 0,
+        priceListHistoricalQty: 0,
+        priceListMissingDateQty: 0,
+        priceListFallbackQty: 0,
+        priceListZeroQty: 0,
         lojas: [],
         status,
       });
@@ -989,6 +1245,19 @@ const buildStockMap = (records: any[]) => {
     const current = grouped.get(variantKey)!;
     current.quantidade += quantity;
     current.custoTotal += avgCost * quantity;
+    if (historicalPriceList && quantity > 0) {
+      const canonical = item.priceListDescription ?? item['DESCRIÇÃO2'] ?? item['DESCRIÇÃO 2'] ?? item.descricao2 ?? resolveName?.(item);
+      const matched = resolveStockPriceList(canonical ? {...item,priceListDescription:canonical} : item,historicalPriceList);
+      if (matched.missingDate) current.priceListMissingDateQty += quantity;
+      if (matched.price != null && matched.price > 0) {
+        current.priceListTotal += matched.price * quantity;
+        current.priceListQuantity += quantity;
+        if (matched.historical) current.priceListHistoricalQty += quantity;
+        else current.priceListFallbackQty += quantity;
+      } else {
+        current.priceListZeroQty += quantity;
+      }
+    }
     if (store && !current.lojas.includes(store)) current.lojas.push(store);
     if (!current.descricao && descricao) current.descricao = descricao;
     if (!current.productType && productType) current.productType = productType;
@@ -1267,29 +1536,94 @@ const calculateDiscountFromPrice = (priceValue: number, formulaFactor: number) =
 
 const recalculateRow = (row: LinhaTabela): LinhaTabela => calcularComparativo(row);
 
-const getCampaignText = (item: PdfItem) =>
-  normalizeDesc(`${item.tipoCampanha || ''} ${item.campanha || ''} ${item.arquivo || ''} ${item.refCampanha || ''} ${item.modeloPdf || ''}`);
+type CampaignInvestmentType = 'REBATE' | 'TRADE IN' | 'BOGO' | 'SIP';
+
+const resolveCampaignProductType = (
+  item: PdfItem | undefined,
+  rawProductType: string,
+  description: string
+): DiscountProductType => {
+  // A categoria da carta é a fonte oficial para o fator (Buds = WEARABLE
+  // nas cartas WRB auditadas), não a categoria comercial do estoque.
+  if (item?.produtoCarta && item.produtoCarta !== 'UNKNOWN') return item.produtoCarta;
+  return resolveDiscountProductType(rawProductType, description);
+};
+
+const getCampaignInvestmentType = (
+  item: PdfItem,
+  productType: DiscountProductType = item.produtoCarta || 'UNKNOWN'
+): CampaignInvestmentType | null => {
+  if (productType === 'COMPUTER') return null; // mantém notebooks fora das ofertas operacionais
+  const detect = (value: string): CampaignInvestmentType | null => {
+    const text = normalizeDesc(value).replace(/[_-]+/g, ' ');
+    if (/\bSIP\b/i.test(text)) return 'SIP';
+    if (/\b(BUNDLE|BOGO|MULTI\s*BUY|MULTIBUY)\b/i.test(text)) return 'BOGO';
+    if (/\b(TRADE\s*IN|TRADEIN)\b/i.test(text)) return 'TRADE IN';
+    if (/\bVOUCHER\b/i.test(text)) {
+      // Regra comercial do comparativo de referência: VOUCHER de TABLET
+      // entra como REBATE (J/AI); os demais preservam TRADE IN (K/AJ).
+      return productType === 'TABLET' ? 'REBATE' : 'TRADE IN';
+    }
+    if (/\b(REBATE|SELL\s*OUT|SELLOUT)\b/i.test(text)) return 'REBATE';
+    return null;
+  };
+  // Usa o título / cabeçalho da própria carta, sem misturar o texto
+  // jurídico de apuração nem alocar a mesma verba em dois tipos.
+  return detect(item.campanha) || detect(item.tipoCampanha) || detect(item.arquivo);
+};
 
 const getCampaignKind = (item: PdfItem): ComparativoKind | null => {
-  const text = getCampaignText(item);
-
-  if (/\b(SIP)\b/i.test(text)) return 'SIP';
-  if (/\b(BUNDLE|BOGO|MULTI\s*BUY|MULTI-BUY|MULTIBUY)\b/i.test(text)) return 'BOGO';
-  if (/\b(VOUCHER|TRADE\s*IN|TRADE-IN|TRADEIN|REBATE|SELL\s*OUT|SELLOUT)\b/i.test(text)) return 'REBATE_TRADEIN';
-
+  const type = getCampaignInvestmentType(item);
+  if (type === 'REBATE' || type === 'TRADE IN') return 'REBATE_TRADEIN';
+  if (type === 'BOGO' || type === 'SIP') return type;
   return null;
 };
 
-const getCampaignPriceFields = (item: PdfItem) => {
-  const text = getCampaignText(item);
+const getCampaignPriceFields = (
+  item: PdfItem,
+  productType?: DiscountProductType
+) => {
+  const type = getCampaignInvestmentType(item, productType);
   const value = toNumber(item.verbaUnitaria);
-
   return {
-    priceRebate: /\b(REBATE|SELL\s*OUT|SELLOUT)\b/i.test(text) ? value : 0,
-    priceTradeIn: /\b(VOUCHER|TRADE\s*IN|TRADE-IN|TRADEIN)\b/i.test(text) ? value : 0,
-    priceBogo: /\b(BUNDLE|BOGO|MULTI\s*BUY|MULTI-BUY|MULTIBUY)\b/i.test(text) ? value : 0,
-    priceSip: /\b(SIP)\b/i.test(text) ? value : 0,
+    priceRebate: type === 'REBATE' ? value : 0,
+    priceTradeIn: type === 'TRADE IN' ? value : 0,
+    priceBogo: type === 'BOGO' ? value : 0,
+    priceSip: type === 'SIP' ? value : 0,
   };
+};
+
+const getCampaignDiscountFields = (
+  item: PdfItem,
+  productType: DiscountProductType
+) => {
+  const prices = getCampaignPriceFields(item, productType);
+  const factor = getDiscountFormulaFactor(productType);
+  return {
+    descontoRebate: calculateDiscountFromPrice(prices.priceRebate, factor),
+    descontoTradeIn: calculateDiscountFromPrice(prices.priceTradeIn, factor),
+    descontoBogo: calculateDiscountFromPrice(prices.priceBogo, factor),
+    descontoSip: calculateDiscountFromPrice(prices.priceSip, factor),
+  };
+};
+
+const deduplicateCampaignItems = (items: PdfItem[]) => {
+  const unique = new Map<string, PdfItem>();
+  for (const item of items) {
+    const key = [item.refCampanha || item.arquivo, item.modeloPdf, item.inicio, item.termino].join('|');
+    const previous = unique.get(key);
+    if (previous) {
+      if (previous.verbaUnitaria !== item.verbaUnitaria || previous.quantidadeCarta !== item.quantidadeCarta ||
+          previous.verbaTotal !== item.verbaTotal || getCampaignInvestmentType(previous) !== getCampaignInvestmentType(item) ||
+          (previous.produtoCarta !== 'UNKNOWN' && item.produtoCarta !== 'UNKNOWN' && previous.produtoCarta !== item.produtoCarta)) {
+        throw new Error('Cartas conflitantes: ' + (item.refCampanha || item.arquivo) + ' — ' + item.modeloPdf + '. Importe somente a versão válida da campanha.');
+      }
+      if (previous.produtoCarta === 'UNKNOWN' && item.produtoCarta !== 'UNKNOWN') unique.set(key,item);
+      continue;
+    }
+    unique.set(key,item);
+  }
+  return [...unique.values()];
 };
 
 const getComparativoKindLabel = (kind: ComparativoKind) => {
@@ -1338,16 +1672,17 @@ const mergeDuplicateRowsByModel = (inputRows: LinhaTabela[]) => {
       hasOferta: current.hasOferta || row.hasOferta,
       isSelected: current.isSelected && row.isSelected,
       comparativoKind: current.comparativoKind || row.comparativoKind,
+      origemDados: [current.origemDados, row.origemDados].find((source) => source?.startsWith('Categoria da carta sem fator')) || current.origemDados || row.origemDados,
       // Mantém uma única linha por aparelho, sem somar estoque/venda repetida.
       // Se alguma fonte vier zerada em uma linha e preenchida em outra, aproveita o valor preenchido.
       precoSamsung: current.precoSamsung || row.precoSamsung,
       ...Object.fromEntries(targetKeys.map(k => [k, k.startsWith("disponivel") ? (current[k] == null || row[k] == null ? null : current[k]! + row[k]!) : (current[k] || 0) + (row[k] || 0)])),
       precoTelecel: current.precoTelecel || row.precoTelecel,
       totalDescontoTelecel: current.totalDescontoTelecel || row.totalDescontoTelecel,
-      descontoRebate: current.descontoRebate || row.descontoRebate,
-      descontoTradeIn: current.descontoTradeIn || row.descontoTradeIn,
-      descontoBogo: current.descontoBogo || row.descontoBogo,
-      descontoSip: current.descontoSip || row.descontoSip,
+      descontoRebate: current.descontoRebate + row.descontoRebate,
+      descontoTradeIn: current.descontoTradeIn + row.descontoTradeIn,
+      descontoBogo: current.descontoBogo + row.descontoBogo,
+      descontoSip: current.descontoSip + row.descontoSip,
       descontoGeral: current.descontoGeral || row.descontoGeral,
       qtdEstoque: current.qtdEstoque || row.qtdEstoque,
       custoTotalEstoque: current.custoTotalEstoque || row.custoTotalEstoque,
@@ -1552,9 +1887,9 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
 
   const buildRowsForComparativo = (data: PendingComparativoData, kind: ComparativoKind) => {
     const traducaoMap = buildTraducaoMap(data.traducaoRows);
-    const stockMap = buildStockMap(data.stockRows);
     const priceMap = buildPriceMap(data.priceRows);
     const priceGuideMap = buildPriceGuideMap(data.priceGuideRows);
+    const stockMap = buildStockMap(data.stockRows, data.historicalPriceList,buildPriceListNames(traducaoMap.values(),priceGuideMap.rows));
     const salesMap = buildSalesMap(data.salesRows);
 
     const getSalesQuantity = (descricao: string, referencia: string) => {
@@ -1588,7 +1923,6 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
       qtdVendida,
       hasOferta,
       campaignItem,
-      campaignPrices,
     }: {
       rowKey: string;
       descricao: string;
@@ -1599,7 +1933,6 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
       qtdVendida: number;
       hasOferta: boolean;
       campaignItem?: PdfItem;
-      campaignPrices?: { priceRebate: number; priceTradeIn: number; priceBogo: number; priceSip: number };
     }) => {
       const resolvedDescription = pickMostSpecificProductDescription(
         descricao,
@@ -1630,55 +1963,45 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
           ? Math.max(precoSamsung - totalDescontoTelecel, 0)
           : precoTabelaTelecel;
 
-      const productType = resolveDiscountProductType(
+      const productType = resolveCampaignProductType(
+        campaignItem,
         stock?.productType || '',
         resolvedDescription
       );
       const hasOperationalStock = Number(stock?.quantidade || 0) > 0;
       const shouldIgnoreAutomatically = !hasOperationalStock || productType === 'COMPUTER';
 
-      // PRICE representa verba/ganho e é independente do desconto concedido.
-      // A carta define qual investimento está ativo; o valor de desconto vem
-      // exclusivamente das colunas de desconto da planilha guia de preços.
-      // Assim, alterar PRICE nunca modifica o preço promocional.
-      const campaignText = campaignItem ? getCampaignText(campaignItem) : '';
-      const hasRebateCampaign = hasOferta && /\b(REBATE|SELL\s*OUT|SELLOUT)\b/i.test(campaignText);
-      const hasTradeInCampaign = hasOferta && /\b(VOUCHER|TRADE\s*IN|TRADE-IN|TRADEIN)\b/i.test(campaignText);
-      const hasBogoCampaign = hasOferta && /\b(BUNDLE|BOGO|MULTI\s*BUY|MULTI-BUY|MULTIBUY)\b/i.test(campaignText);
-      const hasSipCampaign = hasOferta && /\b(SIP)\b/i.test(campaignText);
+      // H (desconto Telecel) continua vindo do guia. J/K/L/M e AI:AL vêm
+      // da mesma verba da carta. Calcula o desconto ANTES da consolidação,
+      // para respeitar o arredondamento por carta igual ao PRICE OFERTA.
+      const investment = hasOferta && campaignItem ? getCampaignInvestmentType(campaignItem, productType) : null;
+      const hasRebateCampaign = investment === 'REBATE';
+      const hasTradeInCampaign = investment === 'TRADE IN';
+      const hasBogoCampaign = investment === 'BOGO';
+      const hasSipCampaign = investment === 'SIP';
+      const prices = hasOferta && campaignItem
+        ? getCampaignPriceFields(campaignItem, productType)
+        : { priceRebate: 0, priceTradeIn: 0, priceBogo: 0, priceSip: 0 };
+      const discounts = hasOferta && campaignItem
+        ? getCampaignDiscountFields(campaignItem, productType)
+        : { descontoRebate: 0, descontoTradeIn: 0, descontoBogo: 0, descontoSip: 0 };
+      const fatorPendente = Boolean(investment && campaignItem && campaignItem.verbaUnitaria > 0 && getDiscountFormulaFactor(productType) <= 0);
 
-      const effectivePriceRebate = hasOferta ? (campaignPrices?.priceRebate || 0) : 0;
-      const effectivePriceTradeIn = hasOferta ? (campaignPrices?.priceTradeIn || 0) : 0;
-      const effectivePriceBogo = hasOferta ? (campaignPrices?.priceBogo || 0) : 0;
-      const effectivePriceSip = hasOferta ? (campaignPrices?.priceSip || 0) : 0;
-
-      const effectiveDiscountRebate = hasRebateCampaign
-        ? Math.max(Number(priceGuide?.descontoRebate || 0), 0)
-        : 0;
-      const effectiveDiscountTradeIn = hasTradeInCampaign
-        ? Math.max(Number(priceGuide?.descontoTradeIn || 0), 0)
-        : 0;
-      const effectiveDiscountBogo = hasBogoCampaign
-        ? Math.max(Number(priceGuide?.descontoBogo || 0), 0)
-        : 0;
-      const effectiveDiscountSip = hasSipCampaign
-        ? Math.max(Number(priceGuide?.descontoSip || 0), 0)
-        : 0;
-
+      const priceList = getStockPriceList(stock, priceGuide, precoSamsung, data.historicalPriceList);
       const baseRow: LinhaTabela = {
         rowKey,
         hasOferta,
         // Estoque zero e COMPUTER já nascem em "Desconsiderados".
-        isSelected: !shouldIgnoreAutomatically,
+        isSelected: !shouldIgnoreAutomatically && !fatorPendente,
         comparativoKind: kind,
         descricao: formatModelWithoutColor(resolvedDescription),
         referencia,
         precoSamsung,
-        precoSamsungPriceList: priceGuide?.precoSamsungPriceList || precoSamsung,
-        origemPriceList: priceGuide?.origemPriceList || "Fallback Samsung original",
+        precoSamsungPriceList: priceList.value,
+        origemPriceList: priceList.source,
         percentualPix: priceGuide?.percentualPix || 0,
-        categoria: stock?.productType || "",
-        origemDados: "APIs e cartas PDF",
+        categoria: stock?.productType || (productType !== 'UNKNOWN' ? productType : ""),
+        origemDados: fatorPendente ? "Categoria da carta sem fator de desconto — conferir antes de selecionar" : "APIs e cartas PDF",
         ...Object.fromEntries(targetKeys.map(k => [k, 0])),
         ...(campaignItem ? {
           targetRebate: hasRebateCampaign ? campaignItem.quantidadeCarta : 0,
@@ -1692,12 +2015,7 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
         } : {}),
         precoTelecel,
         totalDescontoTelecel,
-        // Descontos e PRICE são independentes.
-        // Desconto altera o preço promocional; PRICE altera somente custo/margem.
-        descontoRebate: effectiveDiscountRebate,
-        descontoTradeIn: effectiveDiscountTradeIn,
-        descontoBogo: effectiveDiscountBogo,
-        descontoSip: effectiveDiscountSip,
+        ...discounts,
         descontoGeral: 0,
         totalDesconto: 0,
         precoPromocional: 0,
@@ -1714,10 +2032,7 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
         novoCustoMedio: null,
         margemPrice: null,
         qtdVendida,
-        priceRebate: effectivePriceRebate,
-        priceTradeIn: effectivePriceTradeIn,
-        priceBogo: effectivePriceBogo,
-        priceSip: effectivePriceSip,
+        ...prices,
         verbaUnitaria: campaignItem?.verbaUnitaria || 0,
         verbaTotal: campaignItem?.verbaTotal || 0,
         ofertaAtual,
@@ -1728,15 +2043,10 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
       return recalculateRow(baseRow);
     };
 
-    const uniqueCampaigns = new Map<string,PdfItem>();
-    for(const item of data.pdfItems) {
+    const selectedPdfItems = data.pdfItems.filter((item) => {
       const detected = getCampaignKind(item);
-      if(detected && (kind === 'TODAS' || detected === kind)) {
-        const key=[item.refCampanha || item.campanha || item.arquivo,item.modeloPdf,item.inicio,item.termino,item.tipoCampanha,item.verbaUnitaria].join('|');
-        if(!uniqueCampaigns.has(key)) uniqueCampaigns.set(key,item);
-      }
-    }
-    const selectedPdfItems = [...uniqueCampaigns.values()];
+      return detected && (kind === 'TODAS' || detected === kind);
+    });
 
     const offerRowsRaw: LinhaTabela[] = selectedPdfItems.map((item, index) => {
       const basicModel = normalizeBasicModel(item.modeloPdf);
@@ -1766,7 +2076,6 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
         qtdVendida: getSalesQuantity(descricao, referencia),
         hasOferta: true,
         campaignItem: item,
-        campaignPrices: getCampaignPriceFields(item),
       });
     });
 
@@ -1836,6 +2145,22 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
 
     const { finalRows } = buildRowsForComparativo(pendingData, kind);
 
+    const pendingFactors = finalRows.filter((row) => row.origemDados?.startsWith('Categoria da carta sem fator'));
+    const unknownLetters = new Set(pendingData.pdfItems.filter((item) => item.produtoCarta !== 'COMPUTER' && !getCampaignKind(item)).map((item) => item.arquivo));
+    const alerts: string[] = [];
+    if (pendingFactors.length) alerts.push(pendingFactors.length + ' modelo(s) com categoria sem fator de desconto. Confira em Desconsiderados antes de restaurar.');
+    if (pendingData.priceListError) alerts.push('PRICE_LIST histórico indisponível. Mantidos os preços do guia/original; confira as margens com Price List.');
+    else if (pendingData.historicalPriceList) {
+      const missingDates = pendingData.stockRows.some(item =>
+        String(item.stockType || item.TIPO_ESTOQUE || 'ESTOQUE').trim().toUpperCase()==='ESTOQUE' &&
+        toNumber(item.quantity || item.QUANTIDADE || item.SALDO)>0 &&
+        !datePeriod(item.priceListEntryDate ?? item.DATA_ENTRADA ?? item.dataEntrada)
+      );
+      if (missingDates) alerts.push('Há estoque sem a DATA ENTRADA real. Price List não está integralmente validado; confira a origem ao passar o mouse sobre Samsung Price List.');
+    }
+    if (unknownLetters.size) alerts.push('Tipo de campanha não identificado: ' + [...unknownLetters].join(', ') + '. Confira em Exportar Cartas.');
+    setErrorMsg(alerts.join(' '));
+
     setSelectedComparativoKind(kind);
     setRows(finalRows);
     setSortBy(null);
@@ -1851,17 +2176,20 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
     }
     setLoading(true); setErrorMsg(''); setRows([]); setOnlineMarketComparison({});setOnlineSnapshotReady(false);
     try {
-      const pdfItems = (await Promise.all(pdfFiles.map((file) => parseCampaignFromPdf(file)))).flat();
+      const pdfItems = deduplicateCampaignItems((await Promise.all(pdfFiles.map((file) => parseCampaignFromPdf(file)))).flat());
       const { startDate, endDate } = getCurrentMonthRange();
       const userId = String(currentUser?.id || getCurrentUserId() || '');
-      const [baseResp, stockResp, priceResp, priceGuideResp, salesResp] = await Promise.all([
+      const [baseResp, stockResp, priceResp, priceGuideResp, salesResp, priceListResp] = await Promise.all([
         fetchJsonFromCandidates('/api/comparativos/mkt-base'),
-        fetchJsonFromCandidates(`/stock?userId=${encodeURIComponent(userId)}`),
+        fetchJsonFromCandidates(`/stock?userId=${encodeURIComponent(userId)}&includePriceListDate=1`),
         fetchJsonFromCandidates('/price-table?category=Aparelhos'),
         fetchPriceGuideSheet(),
         userId && startDate && endDate
           ? fetchJsonFromCandidates(`/api/comparativos/vendas-modelos?userId=${encodeURIComponent(userId)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`)
           : Promise.resolve({ url: '', data: { sales: [] } }),
+        fetchHistoricalPriceList()
+          .then(data=>({data,error:''}))
+          .catch((err: unknown)=>({data:null,error:err instanceof Error?err.message:String(err)})),
       ]);
       const traducaoRows = Array.isArray(baseResp.data?.rows) ? baseResp.data.rows : Array.isArray(baseResp.data) ? baseResp.data : [];
       const nextPendingData: PendingComparativoData = {
@@ -1869,6 +2197,8 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
         stockRows: Array.isArray(stockResp.data) ? stockResp.data : [],
         priceRows: Array.isArray(priceResp.data) ? priceResp.data : [],
         priceGuideRows: Array.isArray(priceGuideResp.data) ? priceGuideResp.data : [],
+        historicalPriceList: priceListResp.data,
+        priceListError: priceListResp.error,
         salesRows: Array.isArray(salesResp.data?.sales) ? salesResp.data.sales : [],
       };
       setPendingData(nextPendingData); setCompareKindDraft('TODAS'); setShowCompareModal(true);
@@ -2176,18 +2506,18 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
         descricao,
         stock?.descricao
       );
-      const productType = resolveDiscountProductType(
+      const productType = resolveCampaignProductType(
+        item,
         stock?.productType || '',
         resolvedDescription
       );
-      const formulaFactor = getDiscountFormulaFactor(productType);
-      const prices = getCampaignPriceFields(item);
-
+      const prices = getCampaignPriceFields(item, productType);
+      const calculated = getCampaignDiscountFields(item, productType);
       const discounts: Record<Exclude<LetterInvestmentType, 'NÃO IDENTIFICADO'>, number> = {
-        REBATE: calculateDiscountFromPrice(prices.priceRebate, formulaFactor),
-        'TRADE IN': calculateDiscountFromPrice(prices.priceTradeIn, formulaFactor),
-        BOGO: calculateDiscountFromPrice(prices.priceBogo, formulaFactor),
-        SIP: calculateDiscountFromPrice(prices.priceSip, formulaFactor),
+        REBATE: calculated.descontoRebate,
+        'TRADE IN': calculated.descontoTradeIn,
+        BOGO: calculated.descontoBogo,
+        SIP: calculated.descontoSip,
       };
 
       const activeInvestments: LetterInvestmentType[] = [
@@ -2831,7 +3161,9 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
                           <td className="border-b border-orange-100 px-3 py-2 font-black uppercase text-slate-900">
                             <div className="truncate uppercase" title={(row.descricao || '').toUpperCase()}>{(row.descricao || '').toUpperCase()}</div>
                             <div className="mt-0.5 text-[10px] font-semibold normal-case text-orange-700">
-                              Desconsiderado — não entra no comparativo, Excel ou envio para análise.
+                              {row.origemDados?.startsWith('Categoria da carta sem fator')
+                                ? row.origemDados
+                                : 'Desconsiderado — não entra no comparativo, Excel ou envio para análise.'}
                             </div>
                           </td>
                           <td className="whitespace-nowrap border-b border-orange-100 px-2 py-2 text-right font-semibold text-slate-700">{formatMoney(row.precoSamsung)}</td>

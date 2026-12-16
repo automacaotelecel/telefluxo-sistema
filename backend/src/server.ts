@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express, { Request, Response } from 'express';
 import cors from 'cors';
 import { PrismaClient } from '@prisma/client';
-import { registerAtomicStockSync } from './modules/stockSync/atomicStockSync';
+import { registerAtomicStockSync, normalizePriceListEntryDate } from './modules/stockSync/atomicStockSync';
 import fs from 'fs';
 import crypto from 'crypto';
 import csv from 'csv-parser';
@@ -12680,23 +12680,29 @@ function formatAtomicStockRows(data: any[]) {
             item.ACQUISITION_COST
         ),
 
+        priceListEntryDate:
+          normalizeStockType(item.__stockType ?? extractStockType(item)) === 'ESTOQUE' &&
+          safeStr(item.SERIAL ?? item.serial)
+            ? normalizePriceListEntryDate(item.DATA_ENTRADA ?? item.priceListEntryDate)
+            : null,
+
         serial: safeStr(
           item.SERIAL ?? item.serial
         ),
 
         barcode: safeStr(
           item.CODIGO_BARRAS ??
-            item.COD_BARRA ??
-            item.CODIGO_BARRA ??
-            item.EAN ??
-            item.GTIN ??
-            item.barcode
+          item.COD_BARRA ??
+          item.CODIGO_BARRA ??
+          item.EAN ??
+          item.GTIN ??
+          item.barcode
         ),
 
         emLinha: emLinhaValue,
         cluster: clusterValue,
 
-        stockType: normalizeStockType(
+                stockType: normalizeStockType(
           item.__stockType ?? extractStockType(item)
         ),
       };
