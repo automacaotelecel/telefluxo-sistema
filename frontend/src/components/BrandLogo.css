@@ -1,0 +1,18 @@
+/* Identificação textual das operações. Sem logos, SVG ou placas brancas. */
+.brand-wordmark {
+  display:inline-block;
+  max-width:100%;
+  font-family:Inter,system-ui,-apple-system,'Segoe UI',Arial,sans-serif;
+  font-size:14px;
+  font-weight:900;
+  line-height:1.15;
+  letter-spacing:.02em;
+  color:inherit;
+  white-space:nowrap;
+  text-align:center;
+}
+.brand-wordmark--samsung{font-weight:950;letter-spacing:.025em;text-transform:uppercase}
+.brand-wordmark--tim{font-weight:950;letter-spacing:.04em;text-transform:uppercase}
+.brand-wordmark--motorola{font-weight:850;letter-spacing:-.025em;text-transform:lowercase}
+.brand-wordmark--wide{font-size:16px}
+.brand-wordmark--compact{font-size:11px}

@@ -43,6 +43,9 @@ import InventoryAuditDashboard from './components/InventoryAuditDashboard';
 import SampleConferenceModule from './components/SampleConferenceModule';
 import { isTesterReadOnly } from './lib/testerReadOnly';
 import { canOpenTim } from './components/tim/timApi';
+import ExecutiveHomeShell from './components/ExecutiveHomeShell';
+import MotorolaWorkspace from './components/MotorolaWorkspace';
+import BrandLogo from './components/BrandLogo';
 import { getMenuProfile, canNavigateMenuProfile, menuProfileLabel } from './utils/menuProfiles';
 
 import {
@@ -124,7 +127,7 @@ function isStoreRole(userData: any): boolean {
 }
 
 function getInitialViewForUser(userData: any): string {
-  return isStoreRole(userData) ? STORE_HOME_VIEW : 'home';
+  return getMenuProfile(userData)==='PRESIDENT' ? 'executive_home' : STORE_HOME_VIEW;
 }
 
 function isViewAllowedForStore(view: string): boolean {
@@ -275,6 +278,12 @@ function App() {
   const menuProfile = getMenuProfile(user);
   const isSamsungAnalystProfile = menuProfile === 'ANALYST_SAMSUNG';
   const isPresidentProfile = menuProfile === 'PRESIDENT';
+  // A Motorola usa o mesmo login normal do TeleFluxo.
+  // Sem editor ID extra e sem requisição de autorização exclusiva.
+  const isPrincipalAdmin = !isPresidentProfile && !isSamsungAnalystProfile &&
+    (user?.isAdmin === true || Number(user?.isAdmin) === 1) &&
+    ['ADM', 'ADMIN', 'CEO'].includes(userRole);
+  const showMotorolaMenu = isPrincipalAdmin;
   const isCompactProfile = isSamsungAnalystProfile || isPresidentProfile;
   const canNavigateProfile = (view: string) => canNavigateMenuProfile(user, view);
   const userEmail = String(user?.email || '').toLowerCase();
@@ -328,9 +337,13 @@ function App() {
   };
 
   const handleNavigate = (view: string) => {
-    if (!canNavigateProfile(view)) return;
-    if (view === 'tim' && !canOpenTim(user)) return;
-    setCurrentView(view);
+    // "Início" dentro da operação Samsung não deve reenviar o presidente
+    // para a página executiva. Só "Voltar ao Grupo" faz esse retorno.
+    const destination = isPresidentProfile && view === 'home' ? 'samsung' : view;
+    if (!canNavigateProfile(destination)) return;
+    if (destination === 'tim' && !canOpenTim(user)) return;
+    if (destination === 'motorola' && !isPresidentProfile && !showMotorolaMenu) return;
+    setCurrentView(destination);
     setIsMobileMenuOpen(false);
   };
 
@@ -349,6 +362,7 @@ function App() {
   };
 
   const viewTitles: Record<string, string> = {
+    samsung: 'SAMSUNG · TELEFLUXO',
     finance: 'CONTAS A PAGAR E RECEBER',
     controle_stone: 'CONCILIAÇÃO STONE',
     comparativos_pdf: 'MONTAR COMPARATIVO',
@@ -409,6 +423,17 @@ function App() {
     return <Suspense fallback={<div className="h-screen bg-slate-50 flex items-center justify-center text-blue-800 font-bold">Abrindo operação TIM...</div>}><TimWorkspace user={user} onBack={() => handleNavigate(getInitialViewForUser(user))} onLogout={handleLogout} /></Suspense>;
   }
 
+  // Home Executiva e consulta Motorola: menu exclusivo da Presidência.
+  // Ao selecionar Samsung, a navegação cai no TeleFluxo Samsung COMPLETO
+  // (sidebar, controles e subpáginas), como já ocorre com a TIM.
+  if (isPresidentProfile && (currentView === 'executive_home' || currentView === 'motorola')){
+    return <ExecutiveHomeShell currentUser={user} view={currentView} onNavigate={handleNavigate} onLogout={handleLogout}/>;
+  }
+  // Motorola independente da TIM; o formulário é exclusivo da visão administrativa.
+  if (currentView === 'motorola' && showMotorolaMenu){
+    return <MotorolaWorkspace currentUser={user} onBack={()=>handleNavigate('home')} onLogout={handleLogout}/>;
+  }
+
   const SubMenuItem = ({ label, view, active, nested = false }: any) => {
     if (isSidebarCollapsed) return null;
 
@@ -458,7 +483,7 @@ function App() {
     if (!canNavigateProfile(view)) return null;
     if (view === 'painel_metas') return canViewMetas ? <PainelMetas currentUser={user} /> : <div className="p-8 text-red-600">Acesso não autorizado.</div>;
 
-    if (view === 'home') {
+    if (view === 'home' || view === 'samsung') {
       return <Home currentUser={user} onNavigate={handleNavigate} />;
     }
 
@@ -693,7 +718,7 @@ function App() {
           <NavButton
             icon={HomeIcon}
             label="Início"
-            active={currentView === 'home'}
+            active={currentView === 'home' || currentView === 'samsung'}
             onClick={() => handleNavigate('home')}
             customClass="bg-orange-600 text-white shadow-lg"
           />
@@ -1033,13 +1058,17 @@ function App() {
               />
             </div>
           )}
-          {!isSamsungAnalystProfile && canOpenTim(user) && (
+          {!isSamsungAnalystProfile && (canOpenTim(user) || showMotorolaMenu) && (
             <div className="mt-5 pt-4 border-t border-slate-700/80">
               {!isSidebarCollapsed && <p className="px-3 mb-2 text-[10px] font-black uppercase tracking-widest text-slate-500">Operações</p>}
-              <button type="button" title="TIM • Abrir operação" onClick={() => handleNavigate('tim')} className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center px-1' : 'gap-3 px-3'} py-3 rounded-xl border border-blue-500/45 bg-blue-900/35 text-blue-100 hover:bg-blue-700 transition-colors`}>
-                <span className="inline-flex items-center justify-center rounded-md bg-white text-blue-800 text-[13px] font-black w-9 h-8 shrink-0">TIM</span>
-                {!isSidebarCollapsed && <><span className="flex-1 min-w-0 text-left"><strong className="block text-sm font-black">TIM</strong><span className="block text-[10px] text-blue-200/80">Operação independente</span></span><ChevronRight size={16} /></>}
-              </button>
+              {canOpenTim(user) && <button type="button" title="TIM • Abrir operação" onClick={() => handleNavigate('tim')} className={`w-full flex items-center justify-between ${isSidebarCollapsed ? 'px-1' : 'px-4'} min-h-[47px] py-3 rounded-xl border border-[#ffffff24] bg-[#003B8D] text-white hover:brightness-110 transition-all shadow-sm`} style={{ borderLeft: '4px solid #ED1C24' }}>
+                <BrandLogo brand="TIM" className={isSidebarCollapsed ? 'brand-wordmark--compact' : 'brand-wordmark--wide'} />
+                {!isSidebarCollapsed && <ChevronRight size={16} className="ml-auto opacity-80" />}
+              </button>}
+              {showMotorolaMenu && <button type="button" title="Motorola • Lançamentos manuais" onClick={() => handleNavigate('motorola')} className={`w-full mt-2 flex items-center justify-between ${isSidebarCollapsed ? 'px-1' : 'px-4'} min-h-[47px] py-3 rounded-xl border border-[#ffffff24] bg-[#005DAA] text-white hover:brightness-110 transition-all shadow-sm`}>
+                <BrandLogo brand="Motorola" className={isSidebarCollapsed ? 'brand-wordmark--compact' : 'brand-wordmark--wide'} />
+                {!isSidebarCollapsed && <ChevronRight size={16} className="ml-auto opacity-80" />}
+              </button>}
             </div>
           )}
         </nav>
@@ -1095,6 +1124,17 @@ function App() {
               {isSidebarCollapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
             </button>
 
+            {isPresidentProfile && (
+              <button
+                type="button"
+                onClick={() => handleNavigate('executive_home')}
+                className="inline-flex items-center gap-2 rounded-lg border border-orange-300 bg-orange-50 px-3 py-2 text-[11px] font-bold text-orange-800 hover:bg-orange-100"
+                title="Voltar à visão consolidada da Presidência"
+              >
+                <ChevronLeft size={15} />
+                <span className="hidden sm:inline">Grupo Telecel</span>
+              </button>
+            )}
             <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse"></span>
               <span className="hidden md:inline">Grupo Telecel •</span>

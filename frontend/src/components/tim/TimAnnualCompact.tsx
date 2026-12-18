@@ -63,18 +63,26 @@ export default function TimAnnualCompact({year,previous,refresh}:{year:string;pr
   const regions=aggregate(current,r=>r.area+' / '+r.region);
   const annualProjection=data?.current&&currentMonths.length&&year===String(new Date().getFullYear())&&current.length===data.current.rows.length?projection(data.current,'revenue'):null;
   const annualProjectionPlus=data?.current&&currentMonths.length&&year===String(new Date().getFullYear())&&current.length===data.current.rows.length?projection(data.current,'total'):null;
-  const exportCsv=()=>{
-    const headers=['Competencia','Filial','Area','Regional','Faturamento','Boost','Vendas + Boost'];
-    const quote=(v:string)=>`"${v.replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')}"`;
-    const records=[headers.join(';'),...current.map(r=>[r.month,r.store,r.area,r.region,r.revenue,r.burst,r.total].map(v=>typeof v==='number'?String(v).replace('.',','):quote(String(v))).join(';'))];
-    const file=new Blob(['\ufeff'+records.join('\r\n')],{type:'text/csv;charset=utf-8'});
-    const url=URL.createObjectURL(file);const link=document.createElement('a');link.href=url;link.download=`TIM_historico_${year}.csv`;link.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
-  };
+  const [exporting,setExporting]=useState(false),[exportError,setExportError]=useState('');
+  const exportExcel=async()=>{setExporting(true);setExportError('');try{
+    if(!current.length)throw new Error('Nenhuma venda anual para os filtros selecionados.');
+    const {downloadTimExcel,excelColumn}=await import('./timExcel');
+    const cols=[excelColumn('month','Competência'),excelColumn('store','Filial'),excelColumn('area','Área'),excelColumn('region','Regional'),excelColumn('revenue','Faturamento','money'),excelColumn('burst','Boost','money'),excelColumn('total','Vendas + Boost','money')];
+    const summary=aggregate(current,r=>r.store).map(r=>({...r}));
+    downloadTimExcel({filename:`TIM_Anual_${year}`,title:`TELECEL | TIM — Vendas anuais ${year}`,
+      filters:{ano:year,comparativo:previous,area:area||'Todas',regional:region||'Todas',filial:store||'Todas'},
+      sheets:[
+        {name:`Vendas ${year}`,rows:current.map(r=>({...r})),columns:cols},
+        ...(prior.length?[{name:`Comparativo ${previous}`,rows:prior.map(r=>({...r})),columns:cols}]:[]),
+        {name:'Resumo por filial',rows:summary,columns:[excelColumn('name','Filial'),excelColumn('revenue','Vendas','money'),excelColumn('burst','Boost','money'),excelColumn('total','Vendas + Boost','money')]},
+      ]});
+  }catch(e){setExportError(e instanceof Error?e.message:String(e));}finally{setExporting(false);}};
   if(loading)return <div className="tf-tim-loading"><RefreshCw size={20} className="tf-tim-spin"/> Carregando resumo anual TIM...</div>;
   if(error)return <div className="tf-tim-error"><CircleAlert size={18}/>{error}</div>;
   if(!data||!data.current.months.length)return <div className="tf-tim-notice"><CircleAlert size={18}/> Ainda não há vendas anuais disponíveis. Importe o resumo histórico pelo novo Python.</div>;
   return <div className="tf-tim-annual-compact">
-    <div className="tf-tim-annual-source"><CalendarDays size={17}/><strong>{year}</strong><span>{currentMonths.length} competências • {currentMonths.filter(x=>x.source==='historico').length} do histórico • {currentMonths.filter(x=>x.source==='api').length} pela API</span><button type="button" className="tf-tim-secondary" onClick={exportCsv}><Download size={15}/> Exportar CSV</button></div>
+    <div className="tf-tim-annual-source"><CalendarDays size={17}/><strong>{year}</strong><span>{currentMonths.length} competências • {currentMonths.filter(x=>x.source==='historico').length} do histórico • {currentMonths.filter(x=>x.source==='api').length} pela API</span><button type="button" className="tf-tim-secondary" onClick={exportExcel} disabled={exporting}><Download size={15}/> {exporting?"Exportando...":"Exportar Excel"}</button></div>
+    {exportError&&<p className="tf-tim-inline-error">{exportError}</p>}
     <div className="tf-tim-annual-filterbar">
       <label>Área<select value={area} onChange={e=>{setArea(e.target.value);setRegion('');setStore('');}}><option value="">Todas</option>{options('area').map(x=><option key={x} value={x}>{label(x)}</option>)}</select></label>
       <label>Regional<select value={region} onChange={e=>{setRegion(e.target.value);setStore('');}}><option value="">Todas</option>{options('region').filter(x=>!area||availableRows.some(r=>r.region===x&&r.area===area)).map(x=><option key={x} value={x}>{label(x)}</option>)}</select></label>

@@ -33,15 +33,44 @@ export const monthName=(v:string)=>v?new Date(`${v}-01T12:00:00Z`).toLocaleDateS
 export const monthEnd=(v:string)=>{const [y,m]=v.split('-').map(Number);return new Date(Date.UTC(y,m,0)).toISOString().slice(0,10);};
 export const storeName=(v:unknown)=>String(v??'').replace(/^TIM /,'');
 export const label=(v:unknown)=>String(v??'—').replace('SEM CLASSIFICACAO','Sem classificação').replace('SEM FILIAL','Sem filial').replace('SEM AREA','Sem área').replace('NAO OK','Não OK');
-export async function exportRows(kind:Kind,query:string){
-  const rows:Row[]=[];let page=1;let total=0;let revision='';
-  do{const p=new URLSearchParams(query);p.set('kind',kind);p.set('page',String(page));p.set('size','200');p.set('detailsOnly','true');if(revision)p.set('revision',revision);const result=await timGet<Report>(`report?${p}`);if(!revision)revision=result.revision;rows.push(...result.rows);total=result.total;page++;if(!result.rows.length)break;}while(rows.length<total);
-  if(!rows.length)return;
-  const cols=Object.keys(rows[0]);
-  // Mitigate spreadsheet formula injection in any string exported from the source.
-  const cell=(v:unknown)=>`"${(typeof v==='number'?String(v).replace('.',','):String(v??'').replace(/^[=+\-@\t\r]/,"'$&")).replace(/"/g,'""')}"`;
-  const csv='\ufeff'+[cols.map(cell).join(';'),...rows.map(r=>cols.map(c=>cell(r[c])).join(';'))].join('\r\n');
-  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=`TIM_${kind}_${new Date().toISOString().slice(0,10)}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+export async function exportRows(kind:Kind, query:string, context='Relatório filtrado') {
+  const rows:Row[]=[]; let page=1, total:number|null=null, revision='', firstSummary:Metric|null=null;
+  do {
+    const p=new URLSearchParams(query);p.set('kind',kind);p.set('page',String(page));p.set('size','200');p.set('detailsOnly','true');
+    if(revision)p.set('revision',revision);
+    const result=await timGet<Report>(`report?${p}`);
+    if(!revision){revision=result.revision;firstSummary=result.summary;}
+    if(total===null)total=result.total;
+    if(result.total!==total || result.revision!==revision)throw new Error('A base mudou durante a exportação. Atualize e tente novamente.');
+    if(!result.rows.length && rows.length<total)throw new Error('A API interrompeu a paginação antes de finalizar. Excel não gerado.');
+    rows.push(...result.rows);
+    if(rows.length>60000)throw new Error('Mais de 60 mil registros. Refine os filtros para exportar.');
+    page++;
+  }while(rows.length<(total||0));
+  if(!rows.length)throw new Error('Sem registros para os filtros selecionados.');
+  const {downloadTimExcel,objectColumns}=await import('./timExcel');
+  const parameters=new URLSearchParams(query), filters=Object.fromEntries([...parameters.entries()].filter(([key])=>!['page','size','kind','detailsOnly'].includes(key)));
+  // A aba contém todos os registros da consulta, não apenas os 40 da página visível.
+  const summarize=(key:'store'|'category')=>{
+    const byName=new Map<string,{name:string;records:number;quantity:number;revenue:number;commission:number;cost_total:number;sale_value:number}>();
+    for(const row of rows){const name=String(row[key]||'NÃO INFORMADO');const item=byName.get(name)||{name,records:0,quantity:0,revenue:0,commission:0,cost_total:0,sale_value:0};
+      item.records++;
+      for(const field of ['quantity','revenue','commission','cost_total','sale_value'] as const){const value=row[field];if(typeof value==='number'&&Number.isFinite(value))item[field]+=value;}
+      byName.set(name,item);
+    }
+    return [...byName.values()].sort((a,b)=>kind==='stock'?b.quantity-a.quantity:b.revenue-a.revenue||a.name.localeCompare(b.name,'pt-BR'));
+  };
+  const {excelColumn}=await import('./timExcel');
+  const groupedColumns=[excelColumn('name','Filial / categoria'),excelColumn('records','Registros','number'),excelColumn('quantity','Quantidade','number'),excelColumn('revenue','Faturamento','money'),excelColumn('commission','Comissão','money'),excelColumn('cost_total','Custo total','money'),excelColumn('sale_value','Valor potencial','money')].filter(c=>kind==='sales'? !['commission','cost_total','sale_value'].includes(c.key):kind==='services'? !['quantity','revenue','cost_total','sale_value'].includes(c.key):!['revenue','commission'].includes(c.key));
+  const indicators=firstSummary?[{...firstSummary,kind,records:total}]:[];
+  downloadTimExcel({filename:`TIM_${kind}_${new Date().toISOString().slice(0,10)}`,title:`TELECEL | TIM — ${context}`,
+    filters:{...filters,registros:rows.length,revisao:revision.slice(0,12)},
+    sheets:[
+      {name:'Registros filtrados',columns:objectColumns(rows),rows},
+      {name:'Resumo por filial',columns:groupedColumns,rows:summarize('store')},
+      {name:'Resumo por categoria',columns:groupedColumns,rows:summarize('category')},
+      ...(indicators.length?[{name:'Indicadores do filtro',columns:objectColumns(indicators),rows:indicators}]:[]),
+    ]});
 }
 
 export const teamHeaders=()=>({ 'Content-Type':'application/json', Authorization:`Bearer ${sessionStorage.getItem('telefluxo_metas_token')||''}` });

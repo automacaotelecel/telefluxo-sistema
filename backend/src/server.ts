@@ -36,6 +36,7 @@ import { spawn } from 'child_process';
 import os from 'os';
 import { contractRoutes } from './modules/clark/contracts/contract.routes'; // A rota da nova IA de contrato - claude
 import multer from 'multer';
+import { createMotorolaRoutes } from './modules/motorola/motorola.routes';
 import {
   analisarPrecosOnlineController,
   baixarRelatorioPrecosOnlineController,
@@ -563,6 +564,14 @@ app.use(express.urlencoded({ limit: '100mb', extended: true }));
 
 // PERFORMANCE - INVALIDAÇÃO AUTOMÁTICA DO CACHE
 app.use(cacheWriteBarrier);
+
+// ============================================================
+// OPERAÇÃO MOTOROLA — FATURAMENTO MANUAL
+// ============================================================
+app.use('/api/motorola', createMotorolaRoutes({
+  prisma
+}));
+
 
 // OPERAÇÃO TIM
 app.use('/api/tim', createTimRoutes({

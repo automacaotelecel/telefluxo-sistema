@@ -1,0 +1,89 @@
+/* TIM · análises visuais e controles isolados da Samsung */
+.tf-tim-intel-panel{border-top:3px solid #002198}
+.tf-tim-intel-panel .tf-tim-panel-head h2{display:flex;align-items:center;gap:8px}
+.tf-tim-intel-loading{display:flex;align-items:center;gap:10px;padding:22px;background:white;border-radius:12px;border:1px solid #dde6f4;color:#153a7d}
+.tf-tim-intel-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:10px 0 18px}
+.tf-tim-intel-metric{display:flex;gap:11px;align-items:center;min-width:0;border:1px solid #dbe6f6;border-radius:12px;padding:14px;background:#eef4ff;color:#002198}
+.tf-tim-intel-metric svg{flex:none}.tf-tim-intel-metric>div{display:grid;gap:3px;min-width:0}
+.tf-tim-intel-metric strong{font-size:24px;font-weight:850;line-height:1}.tf-tim-intel-metric small{font-size:11px;font-weight:750}
+.tf-tim-intel-metric.danger{background:#fff1f3;color:#b91c3a;border-color:#ffc3cd}
+.tf-tim-intel-metric.warning{background:#fff8eb;color:#a65f06;border-color:#f4d6a4}
+.tf-tim-intel-metric.violet{background:#f5f1ff;color:#6842b1;border-color:#ddd0f9}
+.tf-tim-intel-metric.success{background:#eaf9f3;color:#08775d;border-color:#bdebd9}
+.tf-tim-intel-narratives{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-bottom:17px}
+.tf-tim-intel-narratives p{display:flex;gap:10px;align-items:flex-start;margin:0;padding:12px;background:#f7faff;border:1px solid #e1eafa;border-radius:9px;font-size:12px;color:#233c5a;line-height:1.5}
+.tf-tim-intel-narratives span{color:#002198;font-weight:900}
+.tf-tim-intel-warning{display:flex;align-items:start;gap:8px;padding:10px 12px;margin-bottom:10px;border:1px solid #f5d99f;border-radius:9px;background:#fff9ed;color:#83520e;font-size:12px}.tf-tim-intel-warning svg{flex-shrink:0}
+.tf-tim-intel-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+.tf-tim-intel-list>small{grid-column:1/-1;color:#5e728e}
+.tf-tim-intel-alert{min-width:0;background:white;border:1px solid #dfe7f1;border-left:4px solid #e4aa48;padding:13px;border-radius:10px;display:flex;flex-direction:column;gap:8px}
+.tf-tim-intel-alert.critical{border-left-color:#eb0028}
+.tf-tim-intel-alert-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.tf-tim-intel-alert-head>strong{font-size:12px;color:#243858;flex:1}.tf-tim-intel-alert-head>small{font-size:10px;color:#63748d}
+.tf-tim-intel-priority{font-size:9px;font-weight:850;letter-spacing:.3px;padding:5px 6px;border-radius:5px;background:#fff1f3;color:#bf163a}.tf-tim-intel-alert.moderate .tf-tim-intel-priority{background:#fff4de;color:#a25b0b}
+.tf-tim-intel-alert>b{font-size:12px;color:#152d4d}.tf-tim-intel-alert>p{font-size:11px;color:#566981;line-height:1.5}
+.tf-tim-intel-tags{display:flex;flex-wrap:wrap;gap:5px}.tf-tim-intel-tags span{font-size:10px;font-weight:750;background:#eef3fa;color:#37506b;padding:4px 6px;border-radius:5px}
+.tf-tim-intel-action{display:flex;gap:6px;align-items:flex-start;font-size:11px;line-height:1.4;color:#002198;background:#eef4ff;padding:8px;border-radius:7px}.tf-tim-intel-action svg{flex-shrink:0}
+.tf-tim-intel-moves{margin-top:16px;border:1px solid #cddffa;background:#f7faff;border-radius:11px;padding:15px}
+.tf-tim-intel-moves h3{display:flex;align-items:center;gap:7px;margin:0;font-size:14px;color:#002198}
+.tf-tim-intel-moves p{margin:7px 0 12px;font-size:11px;color:#5c708a}
+.tf-tim-intel-moves>div{display:flex;gap:12px;align-items:center;border-top:1px solid #e1eaf7;padding:9px 0;font-size:11px;flex-wrap:wrap}.tf-tim-intel-moves>div strong{min-width:130px;flex:1}.tf-tim-intel-moves>div span{display:flex;align-items:center;gap:4px}.tf-tim-intel-moves>div b{color:#002198}
+.tf-tim-intel-caveat{font-size:10px;color:#71839a;margin-top:14px}
+.tf-tim-intel-ok{padding:15px;color:#08775d;background:#edf9f4;border-radius:9px}
+.tf-tim-smart-modebar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0 16px}
+.tf-tim-smart-modes{display:flex;gap:6px;flex-wrap:wrap}.tf-tim-smart-modes button{border:1px solid #bcd3f5;border-radius:9px;background:#f3f8ff;padding:8px 12px;color:#002198;font-weight:750;font-size:12px}
+.tf-tim-smart-modes button.active{background:#002198;border-color:#002198;color:#fff}
+.tf-tim-smart-grid .tf-tim-smart-card{border-left:4px solid #002198;background:linear-gradient(145deg,#fff,#f6f9ff)}
+.tf-tim-smart-grid .tf-tim-smart-card.smart-gap{border-left-color:#eb0028;background:linear-gradient(145deg,#fff,#fff5f6)}
+.tf-tim-smart-grid .tf-tim-smart-card.smart-surplus{border-left-color:#0c9f85;background:linear-gradient(145deg,#fff,#f4fffb)}
+.tf-tim-smart-grid .tf-tim-smart-card.smart-cases{border-left-color:#8055ca;background:linear-gradient(145deg,#fff,#f9f5ff)}
+.tf-tim-smart-state{font-size:10px;font-weight:800;padding:5px 7px;border-radius:6px;background:#dbe7ff;color:#173e9b;margin:8px 0;display:inline-flex}
+.smart-gap .tf-tim-smart-state{background:#ffe2e7;color:#b71c3e}.smart-surplus .tf-tim-smart-state{background:#d6f6e9;color:#076e55}.smart-cases .tf-tim-smart-state{background:#ebe2ff;color:#6842b1}
+.tf-tim-smart-guide{background:#eff5ff;border:1px solid #d4e2fa;border-radius:8px;padding:10px 12px;color:#38517c;font-size:11px;margin:10px 0}
+.tf-tim-stock-suggestions .tf-tim-panel-head{flex-wrap:wrap}
+.tf-tim-export-action{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tf-tim-intel-panel,.tf-tim-intel-list,.tf-tim-smart-grid{min-width:0}
+@media(max-width:900px){.tf-tim-intel-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.tf-tim-intel-narratives,.tf-tim-intel-list{grid-template-columns:1fr}}
+@media(max-width:480px){.tf-tim-intel-metrics{gap:7px}.tf-tim-intel-metric{padding:9px}.tf-tim-intel-metric strong{font-size:21px}.tf-tim-smart-modes{width:100%}.tf-tim-smart-modes button{flex:1}}
+
+
+/* TIM — depósitos, fabricantes, chip e detalhamento (somente .tf-tim-*) */
+.tf-tim-chip-switch{display:inline-flex;align-items:center;gap:11px;font-size:12px;font-weight:800;color:#173b78;white-space:nowrap;cursor:pointer;border:1px solid #cdddf3;border-radius:10px;padding:7px 10px;background:#f1f6ff}
+.tf-tim-chip-switch input{position:absolute;opacity:0;width:1px;height:1px}
+.tf-tim-chip-switch>i{width:38px;height:21px;border-radius:99px;background:#9aabc1;position:relative;transition:background .15s ease;flex:none}
+.tf-tim-chip-switch>i::after{content:"";position:absolute;top:3px;left:3px;width:15px;height:15px;border-radius:50%;background:white;box-shadow:0 1px 3px #173b7830;transition:transform .15s ease}
+.tf-tim-chip-switch input:checked+i{background:#002198}
+.tf-tim-chip-switch input:checked+i::after{transform:translateX(17px)}
+.tf-tim-chip-switch input:focus-visible+i{outline:3px solid #5fa9ff;outline-offset:3px}
+.tf-tim-clickable-row{cursor:pointer;border-radius:7px;transition:background .14s ease, box-shadow .14s ease}
+.tf-tim-clickable-row:hover{background:#edf4ff;box-shadow:inset 0 0 0 1px #cfe0ff}
+.tf-tim-clickable-row:focus-visible{outline:2px solid #002198;outline-offset:2px}
+.tf-tim-intel-riskbar{display:flex;align-items:center;gap:11px;flex-wrap:wrap;margin:0 0 15px;padding:11px 13px;border-radius:10px;background:#f2f6ff;border:1px solid #dbe6f6}
+.tf-tim-intel-riskbar label{font-weight:850;font-size:12px;color:#193e7f}
+.tf-tim-intel-riskbar select{min-width:200px;max-width:100%;padding:8px 28px 8px 10px;color:#16356d;background:white;border:1px solid #c1d2ee;border-radius:8px;font-weight:700;font-size:12px}
+.tf-tim-intel-riskbar>span{font-size:11px;font-weight:800;color:#516c90;margin-left:auto}
+.tf-tim-detail-backdrop{position:fixed;inset:0;background:#0b1c3aa8;display:flex;align-items:center;justify-content:center;z-index:9990;padding:20px;backdrop-filter:blur(3px)}
+.tf-tim-detail-modal{width:min(1320px,100%);max-height:calc(100vh - 40px);background:#fff;border-radius:16px;box-shadow:0 20px 70px #03152a60;display:flex;flex-direction:column;overflow:hidden;border:1px solid #bbd1ed}
+.tf-tim-detail-header{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:19px 23px;background:linear-gradient(125deg,#002198,#1254ba);color:white}
+.tf-tim-detail-header>div>span{font-size:10px;font-weight:900;letter-spacing:1px;color:#bcd9ff}
+.tf-tim-detail-header h2{font-size:20px;font-weight:900;display:flex;align-items:center;gap:10px;margin:8px 0 6px;color:white}
+.tf-tim-detail-header p{font-size:12px;opacity:.85;margin:0;line-height:1.5}
+.tf-tim-detail-header button{display:grid;place-items:center;color:#fff;background:#ffffff20;border:1px solid #ffffff50;border-radius:8px;width:32px;height:32px;cursor:pointer}
+.tf-tim-detail-summary{display:flex;gap:20px;align-items:center;padding:14px 21px;border-bottom:1px solid #e0e9f6;background:#f7faff;flex-wrap:wrap}
+.tf-tim-detail-summary>div{display:grid;gap:2px;min-width:135px}
+.tf-tim-detail-summary small{font-size:10px;color:#60728b}
+.tf-tim-detail-summary strong{font-size:21px;color:#002198}
+.tf-tim-detail-summary>button{margin-left:auto}
+.tf-tim-detail-filters{padding:13px 22px;display:flex;gap:12px;border-bottom:1px solid #e0e9f6;flex-wrap:wrap}
+.tf-tim-detail-filters label{display:grid;gap:5px;color:#3c5571;font-size:11px;font-weight:850;flex:1;min-width:185px}
+.tf-tim-detail-filters select{border:1px solid #c7d7ed;border-radius:8px;padding:9px;background:#fff;color:#183e7f;min-width:0}
+.tf-tim-detail-scroll{overflow:auto;flex:1;min-height:110px}
+.tf-tim-detail-scroll .tf-tim-table{min-width:1120px}
+.tf-tim-detail-scroll .tf-tim-table th{position:sticky;top:0;z-index:2;background:#e6efff;color:#113875}
+.tf-tim-detail-scroll .tf-tim-table td{vertical-align:top}
+.tf-tim-detail-scroll .tf-tim-table tbody tr:nth-child(2n){background:#f8faff}
+.tf-tim-detail-loading{padding:20px;color:#30558c}
+.tf-tim-detail-pagination{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 21px;border-top:1px solid #dfe8f5;background:#f8fbff;font-size:12px;color:#294d81;font-weight:800}
+.tf-tim-detail-pagination>div{display:flex;gap:7px}
+.tf-tim-detail-pagination button{display:flex;align-items:center;gap:5px;border:1px solid #c4d7f2;border-radius:8px;background:#fff;color:#002198;padding:8px 13px;font-weight:800;cursor:pointer}
+.tf-tim-detail-pagination button:disabled{opacity:.4;cursor:default}
+@media(max-width:700px){.tf-tim-detail-backdrop{padding:7px}.tf-tim-detail-modal{max-height:calc(100vh - 14px)}.tf-tim-detail-header,.tf-tim-detail-summary,.tf-tim-detail-filters{padding:12px}.tf-tim-detail-header h2{font-size:16px}.tf-tim-detail-summary>div{min-width:100px}.tf-tim-intel-riskbar select{width:100%}}

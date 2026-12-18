@@ -1,0 +1,59 @@
+/* TeleFluxo · Motorola — painel manual com o formulário sempre visível ao administrador */
+.moto-page{min-height:100%;width:100%;flex:1;overflow-y:auto;background:#f4f6fb;color:#101d39;font-family:Inter,system-ui,-apple-system,'Segoe UI',sans-serif}
+.moto-page *{box-sizing:border-box}
+.moto-header{display:flex;justify-content:space-between;align-items:center;gap:15px;padding:16px clamp(16px,2vw,30px);border-bottom:1px solid #e1e7f2;background:#fff}
+.moto-heading{display:flex;align-items:center;gap:12px;min-width:0}
+.moto-back{flex:none;display:grid;place-items:center;width:38px;height:38px;border:1px solid #d9e1ef;border-radius:10px;background:#f6f8fd;color:#284367;cursor:pointer}
+.moto-brand{background:#005daa;color:#fff;min-width:106px;height:43px;padding:7px 14px;border-radius:10px;display:grid;place-items:center;box-shadow:0 2px 8px #005daa26}
+.moto-heading-copy small{display:block;font-size:10px;font-weight:850;color:#e46e27;letter-spacing:.55px}
+.moto-heading-copy h1{font-size:19px;font-weight:950;letter-spacing:-.55px;margin:3px 0}
+.moto-heading-copy p{font-size:11px;color:#78879c;margin:0}
+.moto-header-right{display:flex;align-items:center;gap:8px}
+.moto-identity{display:flex;gap:6px;align-items:center;background:#edf2fa;color:#516681;border-radius:30px;font-size:11px;font-weight:800;padding:9px 12px;white-space:nowrap}
+.moto-logout{border:0;background:#121d35;color:#fff;padding:9px 13px;border-radius:9px;cursor:pointer}
+.moto-main{max-width:1520px;margin:0 auto;padding:clamp(16px,2vw,30px)}
+.moto-topline{display:flex;align-items:end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:19px}
+.moto-eyebrow{display:block;font-size:10px;font-weight:900;letter-spacing:.9px;color:#e56b25}
+.moto-topline h2{font-size:26px;font-weight:950;letter-spacing:-.8px;margin:5px 0 4px}
+.moto-topline p{font-size:12px;color:#7889a2;margin:0}
+.moto-date{display:grid;gap:6px;font-weight:850;font-size:11px;color:#526985}
+.moto-date input{border:1px solid #cfd9ea;border-radius:10px;background:#fff;color:#152542;padding:11px 14px;font-size:13px;min-width:170px}
+.moto-content{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(320px,1fr);gap:16px;align-items:start}
+.moto-content-readonly{grid-template-columns:minmax(0,1fr)}
+.moto-panel{background:#fff;border:1px solid #e0e6f0;border-radius:17px;box-shadow:0 5px 22px #152a4c0b;padding:22px;min-width:0}
+.moto-editor{border-top:4px solid #005daa}
+.moto-panel-title{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+.moto-panel-title h3{display:flex;align-items:center;gap:9px;font-size:18px;font-weight:900;letter-spacing:-.45px;margin:4px 0 0}
+.moto-panel-title h3 svg{color:#005daa}
+.moto-editor-tag{border-radius:30px;background:#eaf5fc;color:#005daa;font-size:10px;font-weight:850;padding:8px 10px;white-space:nowrap}
+.moto-editor-desc{font-size:12px;line-height:1.65;color:#657792;margin:0 0 20px}
+.moto-form{margin:0}.moto-inputs{display:grid;gap:15px}
+.moto-inputs>label{display:grid;gap:4px}.moto-inputs>label>span{font-size:12px;font-weight:900;color:#2f4567}.moto-inputs>label>small{font-size:10px;color:#8898ad;margin-bottom:4px}
+.moto-money-field{display:flex;align-items:center;overflow:hidden;border:1px solid #cdd9eb;background:#fbfcff;border-radius:11px;transition:border-color .15s,box-shadow .15s}
+.moto-money-field:focus-within{border-color:#005daa;box-shadow:0 0 0 3px #005daa18}
+.moto-money-field>span{background:#eef4fa;align-self:stretch;display:grid;place-items:center;padding:0 17px;color:#516782;font-weight:850;font-size:13px;border-right:1px solid #d8e3ef}
+.moto-money-field input{border:0;background:transparent;flex:1;min-width:0;outline:0;padding:13px 14px;font-size:17px;font-weight:850;color:#122647}
+.moto-money-field input::placeholder{color:#b2c0d3;font-weight:600}
+.moto-save{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;border:0;border-radius:11px;background:#005daa;color:#fff;font-size:13px;font-weight:900;padding:15px 18px;margin-top:20px;cursor:pointer;transition:filter .15s}
+.moto-save:hover:not(:disabled){filter:brightness(1.12)}.moto-save:disabled{opacity:.48;cursor:not-allowed}
+.moto-footnote{font-size:11px;line-height:1.5;color:#8493a8;margin:12px 0 0}
+.moto-permission-note{display:flex;align-items:center;gap:8px;color:#8f5d22;background:#fff7eb;border-radius:10px;padding:12px;font-size:11px;line-height:1.45}
+.moto-summary-grid{display:grid;gap:0}
+.moto-summary-row{display:flex;align-items:center;gap:14px;padding:19px 3px;border-bottom:1px solid #edf0f6}.moto-summary-row:last-child{border-bottom:0}
+.moto-summary-icon{display:grid;place-items:center;flex:none;width:41px;height:41px;background:#0d1b35;color:#fff;border-radius:11px}
+.moto-summary-row>div{min-width:0}.moto-summary-row small{font-size:10px;font-weight:850;letter-spacing:.55px;color:#7787a0}
+.moto-summary-row strong{display:block;font-size:clamp(16px,1.7vw,23px);font-weight:950;letter-spacing:-.45px;margin:3px 0}
+.moto-summary-row p{font-size:11px;color:#8a99ad;margin:0}
+.moto-refresh{display:grid;place-items:center;width:33px;height:33px;background:#f0f4fa;border:1px solid #e0e8f2;border-radius:9px;color:#476282;cursor:pointer}
+.moto-daily-panel{margin-top:17px}.moto-month{color:#69809c;font-size:11px;font-weight:850}
+.moto-table-wrap{overflow-x:auto}.moto-table-wrap table{border-collapse:collapse;width:100%}.moto-table-wrap th{background:#f1f5fa;color:#667990;font-size:10px;text-align:left;padding:12px;font-weight:850;text-transform:uppercase}
+.moto-table-wrap td{font-size:12px;padding:13px;border-bottom:1px solid #eff2f7}.moto-table-wrap td:last-child{font-weight:850}
+.moto-no-records{padding:16px 0 5px;font-size:12px;color:#8795a9;margin:0}
+.moto-error,.moto-ok{display:flex;align-items:center;gap:10px;padding:14px 15px;border-radius:11px;margin-bottom:17px;font-size:12px;line-height:1.55}
+.moto-error{background:#fff0f0;color:#9f2b30;border:1px solid #f0c5c6}.moto-error span{flex:1}
+.moto-error button{background:#fff;border:1px solid #e7bbbd;border-radius:8px;padding:8px;color:#9f2b30;cursor:pointer}
+.moto-ok{background:#eaf8f2;color:#106744;border:1px solid #c2e6d6}
+.moto-readonly{display:flex;align-items:center;gap:8px;font-size:11px;color:#657b98;margin-top:14px}
+@media(max-width:1040px){.moto-content{grid-template-columns:1fr}.moto-content-readonly{grid-template-columns:1fr}.moto-summary-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.moto-summary-row{border-bottom:0;border-right:1px solid #eff2f7;padding:14px}.moto-summary-row:last-child{border-right:0}}
+@media(max-width:720px){.moto-header{padding:12px}.moto-header-right{display:none}.moto-main{padding:15px}.moto-summary-grid{grid-template-columns:1fr}.moto-summary-row{border-right:0;border-bottom:1px solid #eff2f7}.moto-panel{padding:17px}.moto-topline h2{font-size:22px}}
+@media(max-width:460px){.moto-brand{min-width:80px;padding:7px}.moto-brand .brand-wordmark{font-size:12px}.moto-heading-copy h1{font-size:16px}.moto-heading-copy p{display:none}}

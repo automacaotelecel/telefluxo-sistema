@@ -343,6 +343,7 @@ export default function FluxoComparativoModule({ currentUser }: { currentUser?: 
   const [analysisItem, setAnalysisItem] = useState<FluxoComparativo | null>(null);
   const [analysisTab, setAnalysisTab] = useState<AnalysisTab>('COM_OFERTAS');
   const [analysisSearch, setAnalysisSearch] = useState('');
+  const [comCreditoImposto, setComCreditoImposto] = useState(false);
   // Marcação de conferência local por usuário e comparativo. Não muda a aprovação.
   const [reviewedKeys, setReviewedKeys] = useState<ReadonlySet<string>>(new Set());
   const [onlineCurrent, setOnlineCurrent] = useState<Record<string, MarketSnapshot>>({});
@@ -647,6 +648,7 @@ export default function FluxoComparativoModule({ currentUser }: { currentUser?: 
     setAnalysisItem(JSON.parse(JSON.stringify(item)));
     setAnalysisTab('COM_OFERTAS');
     setAnalysisSearch('');
+    setComCreditoImposto(false);
     setOnlineCurrent({});
     setErrorMsg('');
     setSuccessMsg('');
@@ -700,6 +702,8 @@ export default function FluxoComparativoModule({ currentUser }: { currentUser?: 
             key={analysisItem.id + ':' + analysisTab}
             rows={analysisRows}
             contextRows={analysisContextRows}
+            comCreditoImposto={comCreditoImposto}
+            onCreditoImpostoChange={setComCreditoImposto}
             online={analysisMarket}
             reviewedKeys={reviewedKeys}
             onToggleReviewed={toggleReviewed}

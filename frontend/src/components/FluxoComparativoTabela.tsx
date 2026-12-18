@@ -58,6 +58,8 @@ export const analysisReviewKey = (row: Pick<AnalysisDisplayRow, 'descricao' | 'r
 type Props = {
   rows: AnalysisDisplayRow[];
   contextRows?: AnalysisDisplayRow[];
+  comCreditoImposto?: boolean;
+  onCreditoImpostoChange?: (value: boolean) => void;
   editable: boolean;
   online: Record<string, MarketSnapshot>;
   reviewedKeys: ReadonlySet<string>;
@@ -66,7 +68,7 @@ type Props = {
   onBlurTelecel: (row: AnalysisDisplayRow) => void;
 };
 
-type FieldKey = keyof AnalysisDisplayRow | 'online' | 'concorrente' | 'lojaConcorrente';
+type FieldKey = keyof AnalysisDisplayRow | 'online' | 'concorrente' | 'lojaConcorrente' | 'creditoImposto';
 type Kind = 'money' | 'pct' | 'qty' | 'text';
 type Column = { key: FieldKey; label: string; group: string; kind: Kind; width: number; header: string; headerText?: string; body?: string; bodyText?: string };
 const navy = '#003366';
@@ -88,7 +90,7 @@ const allColumns: Column[] = [
   {key:'percentualPix',label:'% tabela PIX',group:'Preços',kind:'pct',width:85,header:'#FDE9D9',body:'#FDE9D9',headerText:'#C0504D'},
   {key:'precoTelecel',label:'Preço Telecel',group:'Preços',kind:'money',width:100,header:green,body:green},
   {key:'precoRebateSamsung',label:'Preço rebate Samsung',group:'Preços',kind:'money',width:108,header:gray},
-  {key:'totalDescontoTelecel',label:'Desc. Telecel',group:'Descontos',kind:'money',width:100,header:green,body:green,bodyText:'#C00000'},
+  {key:'totalDescontoTelecel',label:'Desc. Telecel',group:'Descontos',kind:'money',width:124,header:green,body:green,bodyText:'#C00000'},
   {key:'descontoRebate',label:'Desc. Rebate',group:'Descontos',kind:'money',width:100,header:'#99CCFF',body:'#99CCFF'},
   {key:'descontoTradeIn',label:'Desc. Trade In',group:'Descontos',kind:'money',width:100,header:'#99CCFF',body:'#99CCFF'},
   {key:'descontoBogo',label:'Desc. Bogo',group:'Descontos',kind:'money',width:100,header:'#99CCFF',body:'#99CCFF'},
@@ -105,6 +107,7 @@ const allColumns: Column[] = [
   {key:'novoCustoMedio',label:'Novo custo médio',group:'Estoque e margens',kind:'money',width:110,header:'#FFFF99'},
   {key:'margemPrice',label:'Margem Price',group:'Estoque e margens',kind:'pct',width:90,header:'#FFFF99'},
   {key:'margemCustoPriceList',label:'Margem custo Price List',group:'Estoque e margens',kind:'pct',width:112,header:blue,headerText:'#FFFFFF'},
+  {key:'creditoImposto',label:'Crédito Imposto',group:'Estoque e margens',kind:'pct',width:118,header:'#087F5B',headerText:'#FFFFFF',body:'#E1F5E9',bodyText:'#065F46'},
   {key:'targetRebate',label:'Target rebate',group:'Targets',kind:'qty',width:100,header:'#FBD4B4'},
   {key:'disponivelRebate',label:'Disponível rebate',group:'Targets',kind:'qty',width:100,header:'#FBD4B4',headerText:'#C00000'},
   {key:'targetTradeIn',label:'Target Trade In',group:'Targets',kind:'qty',width:100,header:'#B6DDE8'},
@@ -132,11 +135,14 @@ const allColumns: Column[] = [
 const groupColors: Record<string,string> = {Produto:gray,Preços:gray,Descontos:'#99CCFF',Promoção:yellow,'Estoque e margens':gray,Targets:'#FBD4B4',Investimentos:'#EBF1DE',Oferta:'#92D050',Mercado:orange};
 
 const numeric = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+// Simulação visual: acrescenta 15% da própria margem, não 15 pontos percentuais.
+const margemComCreditoImposto = (row: AnalysisDisplayRow): number | null =>
+  numeric(row.margemCustoPriceList) ? row.margemCustoPriceList * 1.15 : null;
 const fmt = (v: unknown, kind: Kind) => {
   if (v === null || v === undefined || v === '') return '—';
   if (kind === 'text') return String(v);
   if (!numeric(v)) return '—';
-  if (kind === 'money') return v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+  if (kind === 'money') return v.toLocaleString('pt-BR',{style:'currency',currency:'BRL',minimumFractionDigits:2,maximumFractionDigits:2});
   if (kind === 'pct') return (v*100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%';
   return v.toLocaleString('pt-BR');
 };
@@ -218,7 +224,7 @@ function ClarkGiroPanel({row,competitor}:{row:AnalysisDisplayRow;competitor:numb
   </section>;
 }
 
-export default function FluxoComparativoTabela({rows,contextRows,editable,online,reviewedKeys,onToggleReviewed,onEditTelecel,onBlurTelecel}:Props) {
+export default function FluxoComparativoTabela({rows,contextRows,editable,online,reviewedKeys,onToggleReviewed,onEditTelecel,onBlurTelecel,comCreditoImposto=false,onCreditoImpostoChange}:Props) {
   const [openGroups,setOpenGroups]=useState<Set<string>>(()=>new Set());
   const [clarkPopup,setClarkPopup]=useState<{id:string;anchor:HTMLButtonElement}|null>(null);
   const [popupPosition,setPopupPosition]=useState<{left:number;top:number;width:number;maxHeight:number}|null>(null);
@@ -241,17 +247,18 @@ export default function FluxoComparativoTabela({rows,contextRows,editable,online
     legacy&&key==='precoSamsungPriceList'?'precoSamsung':
     legacy&&key==='margemCustoPriceList'?'margemPrice':key)),[legacy]);
   const expandableGroups=useMemo(()=>[...new Set(allColumns
-    .filter(c=>!primaryKeys.has(c.key)).map(c=>c.group))],[primaryKeys]);
+    .filter(c=>c.key!=='creditoImposto'&&!primaryKeys.has(c.key)).map(c=>c.group))],[primaryKeys]);
   const columns=useMemo(()=>allColumns
-    .filter(c=>primaryKeys.has(c.key)||openGroups.has(c.group))
+    .filter(c=>c.key==='creditoImposto'?comCreditoImposto:primaryKeys.has(c.key)||openGroups.has(c.group))
     .map(c=>{
       if(legacy&&c.key==='precoSamsung')return {...c,label:'Preço Samsung',width:108,header:blue,headerText:'#FFFFFF'};
       if(legacy&&c.key==='margemPrice')return {...c,width:112,header:blue,headerText:'#FFFFFF'};
       return c;
-    }),[legacy,primaryKeys,openGroups]);
+    }),[legacy,primaryKeys,openGroups,comCreditoImposto]);
   const alerts=useMemo(()=>buildClarkAlerts(allRows,online),[allRows,online]);
   const attentionCount=rows.filter(row=>alerts.has(clarkRowKey(row))).length;
   const getValue=(row:AnalysisDisplayRow,key:FieldKey):unknown=>{
+    if(key==='creditoImposto')return margemComCreditoImposto(row);
     if(key==='online'||key==='onlineMaisBarato'||key==='concorrente'||key==='lojaConcorrente'){
       const market=getMarket(row,online);
       if(key==='online')return market.difference??(row.calculoVersao!==2&&numeric(row.diferencaOnline)?row.diferencaOnline:null);
@@ -285,7 +292,7 @@ export default function FluxoComparativoTabela({rows,contextRows,editable,online
     });
     setClarkPopup(null);
     // Ao esconder a coluna ordenada, volta à ordem original.
-    if(wasOpen&&sort&&!primaryKeys.has(sort.key)&&allColumns.some(c=>c.group===group&&c.key===sort.key))setSort(null);
+    if(wasOpen&&sort&&sort.key!=='creditoImposto'&&!primaryKeys.has(sort.key)&&allColumns.some(c=>c.group===group&&c.key===sort.key))setSort(null);
   };
   const popupRow=clarkPopup?visibleRows.find(row=>clarkRowKey(row)===clarkPopup.id):undefined;
   const popupAlerts=clarkPopup?alerts.get(clarkPopup.id)||[]:[];
@@ -390,6 +397,19 @@ export default function FluxoComparativoTabela({rows,contextRows,editable,online
           {label}{open?<ChevronUp size={12}/>:<ChevronDown size={12}/>}
         </button>;
       })}
+      {onCreditoImpostoChange&&<button type="button" role="switch" aria-checked={comCreditoImposto} aria-label="Com crédito de imposto"
+        title="Simular margem custo Price List acrescida de 15% da própria margem"
+        onClick={()=>{
+          if(comCreditoImposto&&sort?.key==='creditoImposto')setSort(null);
+          onCreditoImpostoChange(!comCreditoImposto);
+        }}
+        className={`inline-flex shrink-0 items-center gap-2 rounded-md border px-2 py-1 text-[10px] font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${comCreditoImposto?'border-emerald-300 bg-emerald-50 text-emerald-800':'border-red-200 bg-red-50 text-red-700'}`}>
+        <span>Com crédito de imposto</span>
+        <span aria-hidden="true" className={`relative h-4 w-8 shrink-0 rounded-full transition-colors ${comCreditoImposto?'bg-emerald-600':'bg-red-600'}`}>
+          <span className={`absolute left-0.5 top-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-transform ${comCreditoImposto?'translate-x-4':'translate-x-0'}`}/>
+        </span>
+        <span className="min-w-[54px] text-left">{comCreditoImposto?'Ligado':'Desligado'}</span>
+      </button>}
       {(attentionCount>0||onlyAttention)&&<button type="button" aria-pressed={onlyAttention} onClick={()=>setOnlyAttention(v=>!v)} className={`ml-auto inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-semibold ${onlyAttention?'border-blue-700 bg-blue-700 text-white':'border-blue-200 bg-blue-50 text-blue-800'}`}><Sparkles size={14}/>{onlyAttention?'Exibir todos':'Somente pontos de atenção'} · {attentionCount}</button>}
     </div>
     <div ref={topScroll} onScroll={()=>syncScroll('top')} className="h-4 overflow-x-auto overflow-y-hidden bg-slate-100"><div style={{width:totalWidth}} className="h-1"/></div>
@@ -399,7 +419,7 @@ export default function FluxoComparativoTabela({rows,contextRows,editable,online
         <thead className="sticky top-0 z-30">
           <tr>{groups.map(g=><th key={g.name} colSpan={g.count} style={{backgroundColor:groupColors[g.name]||gray,color:navy}} className={`border-b border-r border-slate-400 px-1 py-2 text-center text-[11px] font-bold ${g.name==='Produto'&&g.count===1?'sticky left-0 z-40':''}`}>{g.name}</th>)}</tr>
           <tr>{columns.map(c=><th key={c.key} scope="col" style={{backgroundColor:c.header,color:c.headerText||navy}} className={`border-b border-r border-slate-400 px-2 py-2 text-left text-[10px] font-bold leading-tight ${c.key==='descricao'?'sticky left-0 z-40':'relative'}`}>
-            <button type="button" title="Ordenar; terceiro clique restaura a ordem original" className="w-full pr-1 text-left" onClick={()=>setSort(s=>s?.key===c.key?(s.dir===1?null:{key:c.key,dir:1}):{key:c.key,dir:-1})}>{c.label} {sort?.key===c.key?(sort.dir===1?'↑':'↓'):''}</button>
+            <button type="button" title={c.key==='creditoImposto'?'Margem custo Price List × 1,15 · clique para ordenar':'Ordenar; terceiro clique restaura a ordem original'} className="w-full pr-1 text-left" onClick={()=>setSort(s=>s?.key===c.key?(s.dir===1?null:{key:c.key,dir:1}):{key:c.key,dir:-1})}>{c.label} {sort?.key===c.key?(sort.dir===1?'↑':'↓'):''}</button>
             <div role="separator" aria-orientation="vertical" title="Arraste para ajustar a largura" onMouseDown={e=>startResize(c,e)} className="absolute inset-y-0 right-0 w-2 cursor-col-resize"/>
           </th>)}</tr>
         </thead>
@@ -415,13 +435,20 @@ export default function FluxoComparativoTabela({rows,contextRows,editable,online
                   const diff=c.key==='online'&&numeric(value);
                   const bg=low?'#FFC7CE':high?'#FFF1D6':diff?(Number(value)<-0.005?'#FFC7CE':'#C6EFCE'):c.body||'#FFFFFF';
                   const color=low?'#9C0006':high?'#92400E':diff?(Number(value)<-0.005?'#9C0006':'#006100'):c.bodyText||navy;
-                  return <td key={c.key} style={{backgroundColor:bg,color}} className={`border-b border-r border-slate-300 px-1.5 py-2 ${c.kind==='text'?'text-left':'text-right'} text-[11px] tabular-nums ${low||high||c.key==='precoPromocional'?'font-bold':''} ${c.key==='descricao'?'sticky left-0 z-20 text-left':''} ${reviewed&&c.key==='descricao'?'border-l-[3px] border-l-orange-500':''}`}>
+                  return <td key={c.key} style={{backgroundColor:bg,color}} className={`border-b border-r border-slate-300 px-1.5 py-2 ${c.kind==='text'?'text-left':'text-right'} text-[11px] tabular-nums ${low||high||c.key==='precoPromocional'||c.key==='creditoImposto'?'font-bold':''} ${c.key==='descricao'?'sticky left-0 z-20 text-left':''} ${reviewed&&c.key==='descricao'?'border-l-[3px] border-l-orange-500':''}`}>
                     {c.key==='descricao'?<div className="flex min-w-0 items-center gap-1.5">
                       <input type="checkbox" checked={reviewed} onChange={()=>onToggleReviewed(row)} title={reviewed?'Desmarcar revisão':'Marcar como revisado'} aria-label={(reviewed?'Desmarcar ':'Marcar ')+row.descricao+' como revisado'} className="h-3.5 w-3.5 shrink-0 accent-orange-600"/>
                       <span className={`min-w-0 flex-1 break-words font-semibold ${reviewed?'text-orange-800':''}`}>{row.descricao}</span>
                       {rowAlerts.length>0&&<button type="button" title={rowAlerts.map(a=>a.title).join(' · ')} aria-label={'Clark: '+rowAlerts.length+' ponto(s) de atenção em '+row.descricao} aria-haspopup="dialog" aria-expanded={clarkPopup?.id===id} onClick={event=>{if(clarkPopup?.id===id){closeClark();return;}setPopupPosition(null);setClarkPopup({id,anchor:event.currentTarget});}} className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border ${rowAlerts.some(a=>a.level==='danger')?'border-red-200 bg-red-50 text-red-700':'border-blue-200 bg-blue-50 text-blue-700'} ${reviewed?'opacity-60':''}`}><Sparkles size={14}/></button>}
-                    </div>:c.key==='totalDescontoTelecel'&&editable?<input type="text" inputMode="decimal" aria-label={'Desconto Telecel '+row.descricao} value={row.descTelecelInput??String(row.totalDescontoTelecel).replace('.',',')} onFocus={()=>setEditingRow(id)} onChange={e=>onEditTelecel(row,e.target.value)} onBlur={()=>{onBlurTelecel(row);setEditingRow(null);}} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();}} className="w-full rounded border border-green-500/50 bg-transparent px-1 py-1 text-right font-semibold text-[#C00000] outline-none focus:border-blue-600"/>
-                      :<span className="block truncate" title={c.key==='online'||c.key==='onlineMaisBarato'?getMarket(row,online).store||fmt(value,c.kind):fmt(value,c.kind)}>{fmt(value,c.kind)}</span>}
+                    </div>:c.key==='totalDescontoTelecel'&&editable?<div className="flex w-full items-center gap-1 rounded border border-green-500/50 bg-transparent px-1 focus-within:border-blue-600">
+                      <span aria-hidden="true" className="shrink-0 text-[10px] font-semibold text-[#C00000]">R$</span>
+                      <input type="text" inputMode="decimal" aria-label={'Desconto Telecel em reais '+row.descricao}
+                        value={editingRow===id && row.descTelecelInput!=null ? row.descTelecelInput : row.totalDescontoTelecel.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})}
+                        onFocus={e=>{setEditingRow(id);e.currentTarget.select();}} onChange={e=>onEditTelecel(row,e.target.value)}
+                        onBlur={()=>{onBlurTelecel(row);setEditingRow(null);}} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();}}
+                        className="min-w-0 flex-1 bg-transparent py-1 text-right font-semibold text-[#C00000] outline-none"/>
+                    </div>
+                      :<span className="block truncate" title={c.key==='online'||c.key==='onlineMaisBarato'?getMarket(row,online).store||fmt(value,c.kind):c.key==='precoSamsungPriceList'?[fmt(value,c.kind),row.origemPriceList].filter(Boolean).join(' · '):c.key==='creditoImposto'?(numeric(value)?`${fmt(row.margemCustoPriceList,'pct')} × 1,15 = ${fmt(value,'pct')}`:'Margem custo Price List indisponível'):fmt(value,c.kind)}>{fmt(value,c.kind)}</span>}
                   </td>;
                 })}
               </tr>;

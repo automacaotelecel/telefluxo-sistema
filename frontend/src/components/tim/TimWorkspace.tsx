@@ -2,6 +2,8 @@ import TimUserAdmin from './TimUserAdmin';
 import PushNotificationSettings from '../PushNotificationSettings';
 import TimAnnualDetails from './TimAnnualDetails';
 import TimStockSuggestions from './TimStockSuggestions';
+import TimStockInsights from './TimStockInsights';
+import TimStockBreakdown from './TimStockBreakdown';
 import NovemberComparison from '../NovemberComparison';
 import TimAnnualCompact from './TimAnnualCompact';
 import type { AnnualResult } from './TimAnnualCompact';
@@ -12,6 +14,7 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ResponsiveContaine
 import { canReturnToMain, timGet, money, count, n, pct, shortMoney, monthName, monthEnd, dateBR, storeName, label, exportRows } from './timApi';
 import type { Kind, View, Metadata, Report, Group, Metric, Row, Period } from './timApi';
 import './tim.css';
+import './timEnhancements.css';
 
 const COLORS=['#002198','#EB0028','#16A3D8','#0D947B','#7953D2','#E8A521','#4368E4','#64748B'];
 const MENU=[{id:'home',name:'Painel executivo',icon:LayoutDashboard},{id:'sales',name:'Vendas mensais',icon:ShoppingBag},{id:'annual',name:'Vendas anuais',icon:CalendarDays},{id:'services',name:'Serviços',icon:Signal},{id:'stock',name:'Estoque',icon:Package},{id:'users',name:'Usuários TIM',icon:Users}] as const;
@@ -20,7 +23,7 @@ const mainMetric:Record<Kind,string>={sales:'revenue',services:'records',stock:'
 const fmt=(kind:Kind,v:unknown)=>kind==='sales'?money(v):count(v);
 const monthLabels=['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 const primary= (kind:Kind)=>mainMetric[kind];
-const baseFilter={store:'',area:'',category:'',seller:'',coordinator:'',status:'',brand:'',stockAge:'',search:'',liquid:false,available:false};
+const baseFilter={store:'',area:'',category:'',seller:'',coordinator:'',status:'',brand:'',stockAge:'',search:'',liquid:false,available:false,includeChip:true};
 type Filters=typeof baseFilter;
 const isAbort=(e:unknown)=>e instanceof DOMException&&e.name==='AbortError';
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
@@ -30,6 +33,7 @@ function buildQuery(kind:Kind,filters:Filters,from:string,to:string,page=1){
   if(kind!=='stock'){if(from)q.set('from',from);if(to)q.set('to',to);}
   const allowed=kind==='stock'?['store','area','category','brand','stockAge','search','available']:kind==='sales'?['store','area','category','seller','coordinator','search','liquid']:['store','area','category','seller','status','search','liquid'];
   for(const key of allowed){const value=filters[key as keyof Filters];if(value)q.set(key==='stockAge'?'stock_age':key,String(value));}
+  if(kind==='stock'&&!filters.includeChip)q.set('include_chip','false');
   return q.toString();
 }
 function useReport(kind:Kind,query:string,enabled:boolean,refresh:number){
@@ -66,7 +70,7 @@ function FiltersBar({kind,meta,filters,onChange,showDate,month,setMonth,custom,s
      {kind==='stock'&&<><Select title="Fabricante" value={filters.brand} options={opts.brand||[]} onChange={v=>change('brand',v)}/><label className="tf-tim-field"><span>Tempo em estoque</span><select value={filters.stockAge} onChange={e=>change('stockAge',e.target.value)}><option value="">Todos</option><option value="lte90">Até 90 dias</option><option value="91to120">Até 120 dias</option><option value="121to360">Até 360 dias</option><option value="gt360">Acima de 360 dias</option></select></label></>}
      {kind!=='stock'&&<Select title="Vendedor (vendas e serviços)" value={filters.seller} options={opts.seller||[]} onChange={v=>change('seller',v)}/>} 
    </div>
-   <div className="tf-tim-filter-bottom"><label className="tf-tim-search"><Search size={16}/><input value={filters.search} onChange={e=>change('search',e.target.value)} placeholder={kind==='stock'?'Buscar produto, código, filial...':'Buscar vendedor, produto, filial...'}/></label><label className="tf-tim-check"><input type="checkbox" checked={kind==='stock'?filters.available:filters.liquid} onChange={e=>change(kind==='stock'?'available':'liquid',e.target.checked)}/>{kind==='stock'?'Somente novos disponíveis':'Somente lojas líquidas (OK)'}</label><button className="tf-tim-link" onClick={()=>onChange({...baseFilter})}>Limpar filtros</button></div>
+   <div className="tf-tim-filter-bottom"><label className="tf-tim-search"><Search size={16}/><input value={filters.search} onChange={e=>change('search',e.target.value)} placeholder={kind==='stock'?'Buscar produto, código, filial...':'Buscar vendedor, produto, filial...'}/></label><label className="tf-tim-check"><input type="checkbox" checked={kind==='stock'?filters.available:filters.liquid} onChange={e=>change(kind==='stock'?'available':'liquid',e.target.checked)}/>{kind==='stock'?'Somente novos disponíveis':'Somente lojas líquidas (OK)'}</label>{kind==='stock'&&<label className="tf-tim-chip-switch"><span>Considerar chip</span><input type="checkbox" role="switch" checked={filters.includeChip} onChange={e=>change('includeChip',e.target.checked)}/><i aria-hidden="true"/></label>}<button className="tf-tim-link" onClick={()=>onChange({...baseFilter})}>Limpar filtros</button></div>
  </div>;
 }
 function Coverage({periods,from,to}:{periods:Period[];from:string;to:string}){
@@ -88,6 +92,11 @@ function SalesKPIs({r,trend,trendPlus}:{r:Report;trend:number|null;trendPlus:num
  </div>;
 }
 function ServiceKPIs({r}:{r:Report}){const m=r.summary;return <div className="tf-tim-kpis"><KPI title="Registros de serviço" value={count(m.records)} sub={`${count(m.stores)} filiais`} icon={Signal}/><KPI title="Liberados p/ pagamento" value={count(m.released)} sub={`${n(m.records)?pct(n(m.released)/n(m.records)*100):'—'} dos registros`} icon={Activity} tone="green"/><KPI title="Pendentes documentação" value={count(m.pending_docs)}  icon={CircleAlert} tone="amber"/><KPI title="Valor franquia informado" value={money(m.franchise)} sub={`${count(m.franchise_known)} de ${count(m.records)} preenchidos`} icon={TrendingUp}/><KPI title="Comissão informada" value={money(m.commission)} sub={`${count(m.commission_known)} de ${count(m.records)} preenchidos`} icon={ShoppingBag}/></div>;}
+function TimExcelButton({kind,query,enabled=true}:{kind:Kind;query:string;enabled?:boolean}){
+ const [busy,setBusy]=useState(false),[error,setError]=useState('');
+ const run=async()=>{setBusy(true);setError('');try{await exportRows(kind,query,kind==='sales'?'Vendas filtradas':kind==='services'?'Serviços filtrados':'Estoque filtrado');}catch(e){setError(errorText(e));}finally{setBusy(false);}};
+ return <div className="tf-tim-export-action"><button className="tf-tim-secondary" type="button" disabled={!enabled||busy} onClick={run}><Download size={15}/>{busy?'Preparando Excel...':'Exportar Excel filtrado'}</button>{error&&<small className="tf-tim-inline-error">{error}</small>}</div>;
+}
 function StockKPIs({r}:{r:Report}){
  const m=r.summary;
  return <div className="tf-tim-stock-kpis">
@@ -110,10 +119,10 @@ function ChartPanel({kind,rows,title,sub,wide=false,onDayClick}:{kind:Kind;rows:
     </AreaChart></ResponsiveContainer></div>}
   </Panel>;
 }
-function Ranking({kind,rows,title,sub,limit=8,scrollHeight=520}:{kind:Kind;rows:Group[];title:string;sub?:string;limit?:number;scrollHeight?:number}){
+function Ranking({kind,rows,title,sub,limit=8,scrollHeight=520,onSelect}:{kind:Kind;rows:Group[];title:string;sub?:string;limit?:number;scrollHeight?:number;onSelect?:(name:string)=>void}){
  const metric=primary(kind), ordered=[...rows].sort((a,b)=>n(b[metric])-n(a[metric])||String(a.store||a.name).localeCompare(String(b.store||b.name),'pt-BR')||a.name.localeCompare(b.name,'pt-BR')).slice(0,limit), max=Math.max(1,...ordered.map(r=>Math.abs(n(r[metric]))));
  const scrollable=limit===Infinity && ordered.length>10;
- return <Panel title={title} sub={sub} eyebrow="RANKING" className="tf-tim-ranked-panel">{!ordered.length?<Empty/>:<div className={`tf-tim-horizontal-rank${scrollable?' scrollable':''}`} style={scrollable?{maxHeight:scrollHeight}:undefined} role="list" aria-label={title}>{ordered.map((r,i)=><div className="tf-tim-horizontal-row" role="listitem" key={`${r.name}-${r.store||''}-${i}`}><div className="tf-tim-horizontal-name"><span>{String(i+1).padStart(2,'0')}</span><b title={r.name}>{storeName(label(r.name))}{r.store&&<small>{storeName(r.store)}</small>}</b></div><div className="tf-tim-horizontal-plot"><i style={{width:`${Math.abs(n(r[metric]))/max*100}%`,background:n(r[metric])<0?'#EB0028':i<3?'#003BD4':'#94A3B8'}}/></div><strong>{fmt(kind,r[metric])}</strong></div>)}</div>}</Panel>;
+ return <Panel title={title} sub={sub} eyebrow="RANKING" className="tf-tim-ranked-panel">{!ordered.length?<Empty/>:<div className={`tf-tim-horizontal-rank${scrollable?' scrollable':''}`} style={scrollable?{maxHeight:scrollHeight}:undefined} role="list" aria-label={title}>{ordered.map((r,i)=><div className={`tf-tim-horizontal-row${onSelect?' tf-tim-clickable-row':''}`} role={onSelect?'button':'listitem'} tabIndex={onSelect?0:undefined} aria-label={onSelect?`Ver produtos de ${r.name}`:undefined} onClick={onSelect?()=>onSelect(r.name):undefined} onKeyDown={onSelect?e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onSelect(r.name);}}:undefined} key={`${r.name}-${r.store||''}-${i}`}><div className="tf-tim-horizontal-name"><span>{String(i+1).padStart(2,'0')}</span><b title={r.name}>{storeName(label(r.name))}{r.store&&<small>{storeName(r.store)}</small>}</b></div><div className="tf-tim-horizontal-plot"><i style={{width:`${Math.abs(n(r[metric]))/max*100}%`,background:n(r[metric])<0?'#EB0028':onSelect&&title.toLowerCase().includes('depósito')?({'Disponível':'#009C83','Devolvidos e defeito':'#DC355A','Mesa degustação':'#8E5AC9','Trade-in outlet':'#F0A536','Em trânsito':'#2788C7','Indisponível':'#718096'} as Record<string,string>)[r.name]||'#002198':i<3?'#003BD4':'#94A3B8'}}/></div><strong>{fmt(kind,r[metric])}</strong></div>)}</div>}</Panel>;
 }
 function Mix({kind,rows,title,share=false}:{kind:Kind;rows:Group[];title:string;share?:boolean}){
   const metric=primary(kind), visible=rows.filter(r=>n(r[metric])>0).sort((a,b)=>n(b[metric])-n(a[metric])),data=visible.length>8?[...visible.slice(0,7),{name:'Outros',[metric]:visible.slice(7).reduce((a,b)=>a+n(b[metric]),0)}]:visible;
@@ -139,7 +148,7 @@ function DataTable({rows,columns,empty='Nenhum resultado.',maxHeight,foot}:{rows
  return <div className="tf-tim-table-wrap" style={maxHeight?{maxHeight}:undefined}><table className="tf-tim-table"><thead><tr>{columns.map(c=><th key={c.key} className={c.numeric?'numeric':''}><button onClick={()=>setSort(s=>({key:c.key,dir:s?.key===c.key?-s.dir:c.numeric?-1:1}))}>{c.name}{sort?.key===c.key?(sort.dir>0?' ↑':' ↓'):''}</button></th>)}</tr></thead><tbody>{sorted.map((r,i)=><tr key={i}>{columns.map(c=>{const v=r[c.key];return <td className={c.numeric?'numeric':''} key={c.key} title={String(v??'')}>{c.format?c.format(v,r):label(v)}</td>;})}</tr>)}{!sorted.length&&<tr><td colSpan={columns.length} className="tf-tim-empty-cell">{empty}</td></tr>}</tbody>{foot&&<tfoot>{foot}</tfoot>}</table></div>;
 }
 const detailCols:Record<Kind,Col[]>={sales:[col('date','Data',dateBR),col('order_id','Pedido'),col('store','Filial',storeName),col('seller','Vendedor'),col('order_type','Tipo'),col('category','Categoria'),col('product','Produto'),num('quantity','Qtd.'),cash('source_total','Valor origem'),cash('revenue','Realizado'),cash('liquid_total','Líquido'),col('liquid_status','Loja líquida')],services:[col('date','Ativação',dateBR),col('sale_date','Venda',dateBR),col('store','Filial',storeName),col('seller','Vendedor'),col('category','Tipo serviço'),col('modality','Modalidade'),col('plan','Plano'),col('status','Status'),cash('franchise','Franquia'),cash('commission','Comissão'),col('liquid_status','Líquido')],stock:[col('store','Filial',storeName),col('deposit','Depósito'),col('product_code','Código'),col('model','Modelo'),col('category','Categoria'),col('brand','Fabricante'),num('quantity','Saldo'),cash('unit_price','Preço venda'),cash('cost_total','Custo total'),cash('sale_value','Valor potencial'),col('purchase_date','Data compra',dateBR)]};
-function Detail({kind,r,query,setPage}:{kind:Kind;r:Report;query:string;setPage:(v:number)=>void}){const [exporting,setExporting]=useState(false),[err,setErr]=useState('');const totalPages=Math.max(1,Math.ceil(r.total/r.size));return <Panel title="Detalhamento dos registros" sub={`${count(r.total)} registros`} action={<button className="tf-tim-secondary" disabled={exporting||!r.total} onClick={async()=>{setExporting(true);setErr('');try{await exportRows(kind,query);}catch(e){setErr(errorText(e));}finally{setExporting(false);}}}><Download size={15}/>{exporting?'Exportando...':'Exportar CSV'}</button>}>{err&&<p className="tf-tim-inline-error">{err}</p>}<DataTable rows={r.rows} columns={detailCols[kind]}/><div className="tf-tim-pages"><span>Página {r.page} de {totalPages}</span><button aria-label="Página anterior" disabled={r.page<=1} onClick={()=>setPage(r.page-1)}><ChevronLeft size={17}/></button><button aria-label="Próxima página" disabled={r.page>=totalPages} onClick={()=>setPage(r.page+1)}><ChevronRight size={17}/></button></div></Panel>;}
+function Detail({kind,r,query,setPage}:{kind:Kind;r:Report;query:string;setPage:(v:number)=>void}){const [exporting,setExporting]=useState(false),[err,setErr]=useState('');const totalPages=Math.max(1,Math.ceil(r.total/r.size));return <Panel title="Detalhamento dos registros" sub={`${count(r.total)} registros`} action={<button className="tf-tim-secondary" disabled={exporting||!r.total} onClick={async()=>{setExporting(true);setErr('');try{await exportRows(kind,query);}catch(e){setErr(errorText(e));}finally{setExporting(false);}}}><Download size={15}/>{exporting?'Exportando...':'Exportar Excel'}</button>}>{err&&<p className="tf-tim-inline-error">{err}</p>}<DataTable rows={r.rows} columns={detailCols[kind]}/><div className="tf-tim-pages"><span>Página {r.page} de {totalPages}</span><button aria-label="Página anterior" disabled={r.page<=1} onClick={()=>setPage(r.page-1)}><ChevronLeft size={17}/></button><button aria-label="Próxima página" disabled={r.page>=totalPages} onClick={()=>setPage(r.page+1)}><ChevronRight size={17}/></button></div></Panel>;}
 function SummaryTable({kind,rows,title,groupLabel='Filial',seller=false}:{kind:Kind;rows:Group[];title:string;groupLabel?:string;seller?:boolean}){const name=col('name',groupLabel,groupLabel==='Filial'?storeName:label);const cols=kind==='sales'?[name,...(seller?[col('store','Filial',storeName)]:[]),cash('revenue','Faturamento'),...(groupLabel==='Filial'&&!seller?[cash('burst_total','Boost'),cash('revenue_plus_burst','Vendas + Boost')]:[]),cash('liquid_total','Líquido'),num('devices','Aparelhos'),num('accessories','Acessórios')]:kind==='services'?[name,...(seller?[col('store','Filial',storeName)]:[]),num('records','Registros'),num('released','Liberados'),num('pending_docs','Pendentes'),cash('franchise','Franquia'),cash('commission','Comissão')]:[name,num('quantity','Saldo'),num('available_quantity','Disponível'),num('defective_quantity','Defeito/devol.'),cash('cost_total','Custo total'),cash('sale_value','Valor potencial')];return <Panel title={title} ><DataTable rows={rows} columns={cols} maxHeight={650}/></Panel>;}
 function Tabs({value,onChange,items}:{value:string;onChange:(s:string)=>void;items:[string,string][]}){return <div className="tf-tim-tabs">{items.map(([key,name])=><button key={key} onClick={()=>onChange(key)} className={key===value?'active':''}>{name}</button>)}</div>;}
 function monthlyTrend(r:Report|undefined|null,month:string,custom=false,metric='revenue'):number|null {
@@ -191,15 +200,43 @@ function MonthlySales({r,month,custom,query,setPage}:{r:Report;month:string;cust
  </>;
 }
 function Services({r,query,setPage}:{r:Report;query:string;setPage:(v:number)=>void}){const [tab,setTab]=useState('overview'),g=r.groups;return <><ServiceKPIs r={r}/><Tabs value={tab} onChange={setTab} items={[["overview","Visão geral"],["stores","Por filial"],["plans","Planos e serviços"],["sellers","Vendedores"],["details","Detalhamento"]]}/>{tab==='overview'&&<><div className="tf-tim-grid-wide"><ChartPanel kind="services" rows={g.daily||[]} title="Serviços por dia" /><Mix kind="services" rows={g.statuses||[]} title="Status de ativação"/></div><div className="tf-tim-grid-2"><Ranking kind="services" rows={g.categories||[]} title="Tipos de serviço"/><Ranking kind="services" rows={g.stores||[]} title="Ranking de filiais" limit={Infinity}/></div></>}{tab==='stores'&&<SummaryTable kind="services" rows={g.stores||[]} title="Serviços por filial"/>}{tab==='plans'&&<><SummaryTable kind="services" rows={g.categories||[]} title="Tipos de serviços" groupLabel="Tipo"/><SummaryTable kind="services" rows={g.plans||[]} title="Planos da operadora · top 200" groupLabel="Plano"/><SummaryTable kind="services" rows={g.modalities||[]} title="Modalidades" groupLabel="Modalidade"/></>}{tab==='sellers'&&<SummaryTable kind="services" rows={g.sellers||[]} seller title="Serviços por vendedor e filial" groupLabel="Vendedor"/>}{tab==='details'&&<Detail kind="services" r={r} query={query} setPage={setPage}/>}</>;}
-function StockIntelligence({rows}:{rows:Group[]}){
-  const groups=Array.from(rows.reduce((map,row)=>{const family=String(row.name||'SEM FAMÍLIA');const list=map.get(family)||[];list.push(row);map.set(family,list);return map;},new Map<string,Group[]>()).entries())
-    .map(([family,list])=>({family,items:list.sort((a,b)=>n(b.devices)-n(a.devices)||n(b.cases)-n(a.cases)||String(a.store||'').localeCompare(String(b.store||''),'pt-BR')),devices:list.reduce((s,r)=>s+n(r.devices),0),cases:list.reduce((s,r)=>s+n(r.cases),0),accessories:list.reduce((s,r)=>s+n(r.accessories),0)}))
-    .sort((a,b)=>(b.devices+b.cases)-(a.devices+a.cases)||a.family.localeCompare(b.family,'pt-BR'));
-  return <Panel title="Estoque inteligente" sub="Onde estão os aparelhos e as capas relacionadas por modelo">{!groups.length?<Empty text="Nenhuma relação inteligente encontrada para os filtros aplicados."/>:<div className="tf-tim-smart-grid">{groups.map(group=><article key={group.family} className="tf-tim-smart-card"><header><div><small>Modelo / família</small><strong>{label(group.family)}</strong></div><span>{count(group.devices)} aparelhos · {count(group.cases)} capas</span></header><div className="tf-tim-smart-totals"><div><small>Aparelhos</small><b>{count(group.devices)}</b></div><div><small>Capas</small><b>{count(group.cases)}</b></div><div><small>Acessórios</small><b>{count(group.accessories)}</b></div></div><div className="tf-tim-smart-stores">{group.items.map((item,i)=><div key={`${group.family}-${item.store}-${i}`}><div><strong>{storeName(item.store)}</strong>{item.oldest&&<small>Mais antigo: {dateBR(item.oldest)}</small>}</div><div className="tf-tim-smart-badges"><span>Aparelhos: <b>{count(item.devices)}</b></span><span>Capas: <b>{count(item.cases)}</b></span></div>{item.case_items&&<p>{String(item.case_items)}</p>}</div>)}</div></article>)}</div>}</Panel>;
+function StockIntelligence({rows,query}:{rows:Group[];query:string}){
+ const [mode,setMode]=useState<'ambos'|'aparelhos'|'capas'>('ambos');
+ const [busy,setBusy]=useState(false),[err,setErr]=useState('');
+ const groups=Array.from(rows.reduce((map,row)=>{const family=String(row.name||'SEM FAMÍLIA');const list=map.get(family)||[];list.push(row);map.set(family,list);return map;},new Map<string,Group[]>()).entries())
+    .map(([family,list])=>({family,items:list.sort((a,b)=>n(b.devices)-n(a.devices)||n(b.cases)-n(a.cases)||String(a.store||'').localeCompare(String(b.store||''),'pt-BR')),devices:list.reduce((t,r)=>t+n(r.devices),0),cases:list.reduce((t,r)=>t+n(r.cases),0),accessories:list.reduce((t,r)=>t+n(r.accessories),0)}))
+    .filter(group=>mode==='ambos'||(mode==='aparelhos'?group.devices>0:group.cases>0))
+    .sort((a,b)=>mode==='capas'?b.cases-a.cases||b.devices-a.devices:b.devices-a.devices||b.cases-a.cases||a.family.localeCompare(b.family,'pt-BR'));
+ const exportSmart=async()=>{setBusy(true);setErr('');try{
+  const params=new URLSearchParams(query);params.set('smart_all','1');params.set('page','1');
+  const result=await timGet<Report>(`report?${params}`);
+  const all=(result.groups.smart||[]) as Group[];
+  const filtered=all.filter(r=>mode==='ambos'||(mode==='aparelhos'?n(r.devices)>0:n(r.cases)>0));
+  if(!filtered.length)throw new Error('Sem produtos compatíveis para os filtros escolhidos.');
+  const {downloadTimExcel,excelColumn}=await import('./timExcel');
+  downloadTimExcel({filename:`TIM_Estoque_Inteligente_${mode}`,title:'TELECEL | TIM — Estoque inteligente',filters:{...Object.fromEntries(params),visao:mode,familias:filtered.length},sheets:[{name:'Aparelhos e capas',rows:filtered,columns:[excelColumn('name','Família / aparelho'),excelColumn('store','Filial'),excelColumn('devices','Aparelhos','number'),excelColumn('cases','Capas','number'),excelColumn('accessories','Acessórios','number'),excelColumn('coverage','Capas / aparelhos (%)','number'),excelColumn('oldest','Entrada mais antiga'),excelColumn('device_models','Modelos'),excelColumn('case_items','Tipos de capa')]}]});
+ }catch(e){setErr(errorText(e));}finally{setBusy(false);}};
+ return <Panel title="Estoque inteligente" sub="Aparelhos e capas por família e filial — selecione a visão." action={<button className="tf-tim-secondary" onClick={exportSmart} disabled={busy||!groups.length}><Download size={15}/>{busy?'Exportando...':'Excel inteligente'}</button>}>
+  <div className="tf-tim-smart-modebar"><div className="tf-tim-smart-modes" role="group" aria-label="Tipo de produto">
+   {([['ambos','Visão geral'],['aparelhos','Por aparelho'],['capas','Por capa']] as const).map(([key,text])=><button key={key} type="button" onClick={()=>setMode(key)} className={mode===key?'active':''} aria-pressed={mode===key}>{text}</button>)}
+  </div><small>{groups.length} famílias no filtro</small></div>
+  {!!err&&<p className="tf-tim-inline-error">{err}</p>}
+  <p className="tf-tim-smart-guide">Azul: composição normal · Vermelho: aparelhos com menos capas · Roxo: capas sem aparelhos na filial · Verde: capas suficientes. A relação é por família/modelo; confirme compatibilidade exata do acessório antes de movimentar.</p>
+  {!groups.length?<Empty text="Nenhuma família encontrada para os filtros aplicados."/>:<div className="tf-tim-smart-grid">{groups.map(group=>{
+    const deficient=group.devices>group.cases,orphan=group.devices===0&&group.cases>0;
+    const tone=orphan?'smart-cases':deficient?'smart-gap':group.devices>0?'smart-surplus':'';
+    return <article key={group.family} className={`tf-tim-smart-card ${tone}`}><header><div><small>FAMÍLIA / MODELO</small><strong>{label(group.family)}</strong></div><span>{count(group.devices)} aparelhos · {count(group.cases)} capas</span></header>
+     <span className="tf-tim-smart-state">{orphan?'Capas em lojas sem aparelho':deficient?'Menos capas que aparelhos':'Cobertura de capas disponível'}</span>
+     <div className="tf-tim-smart-totals"><div><small>Aparelhos</small><b>{count(group.devices)}</b></div><div><small>Capas</small><b>{count(group.cases)}</b></div><div><small>Outros acessórios</small><b>{count(Math.max(0,group.accessories-group.cases))}</b></div></div>
+     <div className="tf-tim-smart-stores">{group.items.filter(item=>mode==='ambos'||(mode==='aparelhos'?n(item.devices)>0:n(item.cases)>0)).map((item,i)=><div key={`${group.family}-${item.store}-${i}`}><div><strong>{storeName(item.store)}</strong>{item.oldest&&<small>Entrada mais antiga: {dateBR(item.oldest)}</small>}</div><div className="tf-tim-smart-badges"><span>Aparelhos: <b>{count(item.devices)}</b></span><span>Capas: <b>{count(item.cases)}</b></span></div>{item.case_items&&<p>{String(item.case_items)}</p>}</div>)}</div>
+    </article>;})}</div>}
+ </Panel>;
 }
 
 function Stock({r,query,setPage,store,onStore,stores}:{r:Report;query:string;setPage:(v:number)=>void;store:string;onStore:(v:string)=>void;stores:string[]}) {
   const [tab,setTab]=useState('stores');
+  const [drill,setDrill]=useState<{dimension:'deposit'|'brand';name:string}|null>(null);
+  const includeChip=new URLSearchParams(query).get('include_chip')!=='false';
   const g=r.groups;
   const rows=[...(g.stores||[])].sort((a,b)=>n(b.quantity)-n(a.quantity)||a.name.localeCompare(b.name,'pt-BR'));
   const storeGroups=Array.from(rows.reduce((map,row)=>{const area=String(row.area||'SEM AREA');const list=map.get(area)||[];list.push(row);map.set(area,list);return map;},new Map<string,Group[]>())).sort(([a],[b])=>a.localeCompare(b,'pt-BR'));
@@ -211,7 +248,7 @@ function Stock({r,query,setPage,store,onStore,stores}:{r:Report;query:string;set
     </div>}
     <StockKPIs r={r}/>
     {store?<>
-      <div className="tf-tim-grid-2"><Mix kind="stock" rows={g.categories||[]} title="Categorias"/><Ranking kind="stock" rows={g.deposits||[]} title="Depósitos" limit={Infinity} scrollHeight={420}/></div>
+      <div className="tf-tim-grid-2"><Mix kind="stock" rows={g.categories||[]} title="Categorias"/><Ranking kind="stock" rows={g.deposits||[]} title="Depósitos" limit={Infinity} scrollHeight={420} onSelect={name=>setDrill({dimension:'deposit',name})}/></div>
       <Detail key={store} kind="stock" r={r} query={query} setPage={setPage}/>
     </>:<>
       <Tabs value={tab} onChange={setTab} items={[['stores','Por filial'],['overview','Visão geral'],['smart','Estoque inteligente'],['moves','Remanejamento / Malote'],['products','Produtos'],['deposits','Depósitos'],['details','Estoque detalhado']]}/>
@@ -222,13 +259,14 @@ function Stock({r,query,setPage,store,onStore,stores}:{r:Report;query:string;set
           <div className="tf-tim-store-card-foot"><span><i/> {count(row.available_quantity)} disponíveis</span><span>{count(row.defective_quantity)} defeito/devol.</span></div>
         </button>)}</div></section>)}</div>:<Empty/>}
       </Panel>}
-      {tab==='overview'&&<><div className="tf-tim-grid-wide"><Ranking kind="stock" rows={rows} title="Estoque por filial" limit={Infinity} scrollHeight={560}/><Mix kind="stock" rows={g.categories||[]} title="Composição do estoque"/></div><div className="tf-tim-grid-2"><Ranking kind="stock" rows={g.deposits||[]} title="Saldos por depósito" limit={Infinity} scrollHeight={420}/><Ranking kind="stock" rows={g.brands||[]} title="Saldos por fabricante" limit={Infinity} scrollHeight={420}/></div></>}
-      {tab==='smart'&&<StockIntelligence rows={(g.smart||[]) as Group[]}/>}
-      {tab==='moves'&&<TimStockSuggestions store={store}/> }
+      {tab==='overview'&&<><div className="tf-tim-grid-wide"><Ranking kind="stock" rows={rows} title="Estoque por filial" limit={Infinity} scrollHeight={560}/><Mix kind="stock" rows={g.categories||[]} title="Composição do estoque"/></div><div className="tf-tim-grid-2"><Ranking kind="stock" rows={g.deposits||[]} title="Saldos por depósito" limit={Infinity} scrollHeight={420} onSelect={name=>setDrill({dimension:'deposit',name})}/><Ranking kind="stock" rows={g.brands||[]} title="Saldos por fabricante" limit={Infinity} scrollHeight={420} onSelect={name=>setDrill({dimension:'brand',name})}/></div></>}
+      {tab==='smart'&&<><TimStockInsights query={query}/><StockIntelligence rows={(g.smart||[]) as Group[]} query={query}/></>}
+      {tab==='moves'&&<TimStockSuggestions store={store} includeChip={includeChip}/> }
       {tab==='products'&&<Panel title="Estoque por código de produto" sub="250 maiores saldos"><DataTable maxHeight={650} rows={g.products||[]} columns={[col('code','Código'),col('name','Modelo'),num('quantity','Saldo'),num('available_quantity','Disponível'),cash('cost_total','Custo'),cash('sale_value','Valor potencial')]}/></Panel>}
       {tab==='deposits'&&<SummaryTable kind="stock" rows={g.deposits||[]} title="Posição por depósito" groupLabel="Depósito"/>}
       {tab==='details'&&<Detail kind="stock" r={r} query={query} setPage={setPage}/>}
     </>}
+    {drill&&<TimStockBreakdown dimension={drill.dimension} name={drill.name} query={query} onClose={()=>setDrill(null)}/>}
   </>;
 }
 function comparable(a:Period|undefined,b:Period|undefined){if(!a||!b)return false;return a.first.slice(-2)===b.first.slice(-2)&&(a.last.slice(-2)===b.last.slice(-2)||(a.last===monthEnd(a.month)&&b.last===monthEnd(b.month)));}
@@ -399,6 +437,7 @@ function Overview({meta,month,refresh,onView,filters,onFilter}:{meta:Metadata;mo
      </div>
    </div>
    {errors.length>0&&<div className="tf-tim-error"><CircleAlert size={18}/>{errors[0]}</div>}
+   <div className="tf-tim-export-action"><TimExcelButton kind="sales" query={buildQuery('sales',salesFilters,f,end)} enabled={Boolean(s.data?.total)}/></div>
    <div className="tf-tim-home-summary-head">
      <div><span>VISÃO CONSOLIDADA</span><h2>Resultados da operação</h2><p>{monthName(month)} · Vendas, Boost, serviços e estoque</p></div>
      <div className="tf-tim-home-shortcuts">
@@ -443,6 +482,7 @@ export default function TimWorkspace({user,onBack,onLogout}:{user:any;onBack:()=
  <main className="tf-tim-main"><header className="tf-tim-top"><div><button className="tf-tim-hamburger" onClick={()=>{if(window.matchMedia('(max-width: 900px)').matches){setCollapsed(false);setMobile(true);}else setCollapsed(x=>!x);}} aria-label={collapsed?'Expandir menu':'Alternar menu'} title={collapsed?'Expandir menu':'Recolher menu'}>{collapsed?<Menu size={19}/>:<ChevronLeft size={19}/>}</button><span className="tf-tim-breadcrumb">GRUPO TELECEL <ChevronRight size={12}/> <b>TIM</b></span></div><div>{user?.authSource === 'TIM_LOCAL' && user?.role === 'GERENTE_TIM' && <PushNotificationSettings operation="TIM" />}<span className="tf-tim-sync-stamp"><i className={meta?.updated_at?'synced':''}/>{meta?.updated_at?`Vendas atualizadas em ${new Date(meta.updated_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })} (Brasília)`:'Aguardando primeira carga'}</span><button className="tf-tim-secondary" onClick={()=>setRefresh(x=>x+1)}><RefreshCw size={15}/> Atualizar</button></div></header><div className={`tf-tim-content tim-view-${view}`}><div className="tf-tim-pagehead"><div className="tf-tim-pagehead-copy"><div className="tf-tim-section-label"><BarChart3 size={15}/> TELEFLUXO <span className="tf-tim-pagehead-separator">/</span> OPERAÇÃO TIM</div><h1>{view==='home'?`Olá, ${String(user?.name||'').trim().split(/\s+/)[0]||'bem-vindo'}.`:title}</h1>{view==='home'&&<p>Painel executivo de vendas, serviços e estoque</p>}</div>{view==='home'&&meta&&<label className="tf-tim-field tf-tim-home-month"><span>Competência</span><select value={month} onChange={e=>changeMonth(e.target.value)}>{Array.from(new Set([month,...meta.datasets.sales.periods.map(p=>p.month),...meta.datasets.services.periods.map(p=>p.month)])).filter(Boolean).map(m=><option key={m} value={m}>{monthName(m)}</option>)}</select></label>}</div>
  {view==='users' && user?.authSource==='TIM_LOCAL' && user?.role==='GERENTE_TIM'?<TimUserAdmin/>:metaError?<ErrorBox text={metaError} retry={()=>setRefresh(x=>x+1)}/>:!meta?<Loading/>:!meta.updated_at?<Empty text="Nenhuma carga TIM publicada ainda."/>:view==='home'?<Overview meta={meta} month={month} refresh={refresh} onView={go} filters={filters} onFilter={onFilter}/>:<>
  <FiltersBar kind={kind} meta={meta} filters={filters} onChange={onFilter} showDate={view!=='stock'} month={month} setMonth={changeMonth} custom={custom} setCustom={v=>{setCustom(v);setPage(1);}} from={from} setFrom={v=>{setFrom(v);setPage(1);}} to={to} setTo={v=>{setTo(v);setPage(1);}} annual={view==='annual'} year={year} setYear={v=>{setYear(v);setPage(1);}} yearA={yearA} setYearA={setYearA}/>
+ {view!=='annual'&&!invalid&&<TimExcelButton kind={kind} query={query} enabled={Boolean(report.data?.total)}/> }
  {view==='annual'?<TimAnnualCompact year={year} previous={yearA} refresh={refresh}/>:invalid?<div className="tf-tim-notice">Selecione um período válido.</div>:report.error?<ErrorBox text={report.error} retry={()=>setRefresh(x=>x+1)}/>:<>
  {report.loading?<Loading/>:null}
  <div className="tf-tim-results" style={{display:report.loading?'none':undefined}}>{report.data&&report.data.kind===kind&&<>{kind!=='stock'?<Coverage periods={report.data.periods} from={dateFrom} to={dateTo}/>:<div className="tf-tim-coverage"><span><i/> Estoque sincronizado em: <b>{meta.stock_updated_at?new Date(meta.stock_updated_at).toLocaleString('pt-BR'):'—'}</b></span></div>}<ReactReport key={view} view={view} data={report.data} previous={previous.data} month={month} custom={custom} year={year} yearA={yearA} query={query} setPage={setPage} stockStore={filters.store} onStockStore={store=>onFilter({...filters,store})} stockStores={meta.datasets.stock.stores}/></>}</div></>}

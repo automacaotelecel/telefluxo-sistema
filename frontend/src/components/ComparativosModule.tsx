@@ -84,8 +84,17 @@ type StockRow = {
   priceListQuantity: number;
   priceListHistoricalQty: number;
   priceListMissingDateQty: number;
+  priceListMissingSerialDateQty: number;
   priceListFallbackQty: number;
   priceListZeroQty: number;
+};
+
+// Diagnóstico por variante de estoque, sem alterar a base de cálculo.
+type PriceListDateReview = {
+  key: string;
+  missingDateQty: number;
+  missingSerialDateQty: number;
+  historicalQty: number;
 };
 
 type SaleAgg = {
@@ -115,6 +124,7 @@ type PendingComparativoData = {
 
 type LinhaTabela = ComparativoNovosCampos & {
   rowKey: string;
+  priceListDateReview?: PriceListDateReview;
   hasOferta: boolean;
   isSelected: boolean;
   comparativoKind: ComparativoKind | null;
@@ -154,9 +164,47 @@ type LinhaTabela = ComparativoNovosCampos & {
   status: string;
 };
 
-const formatMoney = (value: number | null | undefined) => {
-  const n = Number(value || 0);
-  return n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const moneyFormatter = new Intl.NumberFormat('pt-BR', {
+  style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 2,
+});
+const formatMoney = (value: number | null | undefined) => moneyFormatter.format(Number(value || 0));
+
+// Aceita R$ 3.044,19, 3044,19, 3044.19 e inteiros. O estado continua numérico.
+const parseEditableMoney = (raw: string): number | null => {
+  let text = raw.trim().replace(/R\$/gi, '').replace(/[\s\u00A0\u202F]/g, '');
+  if (!text || !/^-?\d+(?:[.,]\d+)*$/.test(text)) return null;
+  if (text.includes(',')) {
+    if (!/^-?(?:\d+|\d{1,3}(?:\.\d{3})+),\d+$/.test(text)) return null;
+    text = text.replace(/\./g, '').replace(',', '.');
+  } else if (/^-?\d{1,3}(?:\.\d{3})+$/.test(text)) {
+    text = text.replace(/\./g, '');
+  } else if (!/^-?\d+(?:\.\d+)?$/.test(text)) return null;
+  const num = Number(text);
+  return Number.isFinite(num) ? num : null;
+};
+// Quantidades e percentuais têm formatação e validação próprias.
+const parseEditableValue = (raw: string, kind: string): number | null => {
+  if (kind === 'money') return parseEditableMoney(raw);
+  if (kind === 'pct') {
+    const numeric = raw.trim().replace(/%$/, '').trim();
+    if (!/^-?\d+(?:[.,]\d+)?$/.test(numeric)) return null;
+    const value = Number(numeric.replace(',', '.'));
+    return Number.isFinite(value) ? value : null;
+  }
+  if (kind === 'qty') {
+    const numeric = raw.trim();
+    if (!/^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(numeric)) return null;
+    const value = Number(numeric.replace(/\./g, ''));
+    return Number.isSafeInteger(value) ? value : null;
+  }
+  return null;
+};
+const formatEditableValue = (value: unknown, kind: string): string => {
+  if (value == null || value === '') return '';
+  if (kind === 'money') return formatMoney(Number(value));
+  if (kind === 'pct') return formatPercent(Number(value));
+  if (kind === 'qty') return formatNumber(Number(value));
+  return String(value);
 };
 
 const formatNumber = (value: number | null | undefined) =>
@@ -770,9 +818,10 @@ const resolveStockPriceList = (item: any, index: HistoricalPriceList) => {
 };
 
 const getStockPriceList = (stock: StockRow | undefined, priceGuide: PriceGuideRow | undefined, precoSamsung: number, index: HistoricalPriceList | null) => {
-  if (stock && index && stock.priceListMissingDateQty >= stock.quantidade && stock.quantidade > 0) {
-    return {value:priceGuide?.precoSamsungPriceList || precoSamsung,source:"PRICE_LIST sem DATA ENTRADA — guia/original mantido"};
-  }
+  // ESTOQUE!AP: IFERROR(PROCV(...); V [PRECO VENDA]).
+  // BASE PREENCHIMENTO!E: média sem zeros; Samsung original só se não
+  // houver preço aproveitável. Mesmo que TODAS as datas estejam ausentes,
+  // os preços de venda válidos do estoque entram na média normalmente.
   if (stock && index && stock.priceListQuantity > 0) {
     return {
       value:stock.priceListTotal/stock.priceListQuantity,
@@ -1235,6 +1284,7 @@ const buildStockMap = (records: any[], historicalPriceList: HistoricalPriceList 
         priceListQuantity: 0,
         priceListHistoricalQty: 0,
         priceListMissingDateQty: 0,
+        priceListMissingSerialDateQty: 0,
         priceListFallbackQty: 0,
         priceListZeroQty: 0,
         lojas: [],
@@ -1248,7 +1298,10 @@ const buildStockMap = (records: any[], historicalPriceList: HistoricalPriceList 
     if (historicalPriceList && quantity > 0) {
       const canonical = item.priceListDescription ?? item['DESCRIÇÃO2'] ?? item['DESCRIÇÃO 2'] ?? item.descricao2 ?? resolveName?.(item);
       const matched = resolveStockPriceList(canonical ? {...item,priceListDescription:canonical} : item,historicalPriceList);
-      if (matched.missingDate) current.priceListMissingDateQty += quantity;
+      if (matched.missingDate) {
+        current.priceListMissingDateQty += quantity;
+        if (String(item.serial ?? item.SERIAL ?? '').trim()) current.priceListMissingSerialDateQty += quantity;
+      }
       if (matched.price != null && matched.price > 0) {
         current.priceListTotal += matched.price * quantity;
         current.priceListQuantity += quantity;
@@ -1423,30 +1476,30 @@ const MIN_COLUMN_WIDTH = 54;
 const MAX_COLUMN_WIDTH = 640;
 
 const DEFAULT_COLUMN_WIDTHS: Record<string, number> = {
-  descricao: 265, categoria: 120, referencia: 105, precoSamsungPriceList: 120, percentualPix: 85, precoRebateSamsung: 118, margemEstoqueVariavel: 112, margemCustoPriceList: 120, custoTotalEstoque: 128, tipoPromocao: 200, totalTarget: 105, totalPrice: 112, sugestaoSsg: 110, onlineMaisBarato: 120,
-  precoSamsung: 92,
-  precoTelecel: 92,
-  totalDescontoTelecel: 106,
-  descontoRebate: 100,
-  descontoTradeIn: 106,
-  descontoBogo: 96,
-  descontoSip: 92,
-  descontoGeral: 108,
+  descricao: 265, categoria: 120, referencia: 105, precoSamsungPriceList: 132, percentualPix: 85, precoRebateSamsung: 118, margemEstoqueVariavel: 112, margemCustoPriceList: 120, custoTotalEstoque: 128, tipoPromocao: 200, totalTarget: 105, totalPrice: 125, sugestaoSsg: 125, onlineMaisBarato: 120,
+  precoSamsung: 110,
+  precoTelecel: 110,
+  totalDescontoTelecel: 122,
+  descontoRebate: 116,
+  descontoTradeIn: 122,
+  descontoBogo: 116,
+  descontoSip: 116,
+  descontoGeral: 126,
   descontoCollapsed: 58,
-  totalDesconto: 100,
+  totalDesconto: 120,
   precoPromocional: 118,
   qtdEstoque: 66,
-  custoMedioEstoque: 100,
+  custoMedioEstoque: 120,
   margemEstoque: 84,
-  novoCustoMedio: 110,
+  novoCustoMedio: 130,
   margemPrice: 88,
   qtdVendida: 70,
-  priceRebate: 94,
-  priceTradeIn: 100,
-  priceBogo: 92,
-  priceSip: 88,
+  priceRebate: 116,
+  priceTradeIn: 122,
+  priceBogo: 116,
+  priceSip: 116,
   priceCollapsed: 52,
-  ofertaAtual: 98,
+  ofertaAtual: 110,
   status: 78,
   ofertaCollapsed: 52,
   differenceCheapest: 136,
@@ -1684,6 +1737,7 @@ const mergeDuplicateRowsByModel = (inputRows: LinhaTabela[]) => {
       descontoBogo: current.descontoBogo + row.descontoBogo,
       descontoSip: current.descontoSip + row.descontoSip,
       descontoGeral: current.descontoGeral || row.descontoGeral,
+      priceListDateReview: current.priceListDateReview ?? row.priceListDateReview,
       qtdEstoque: current.qtdEstoque || row.qtdEstoque,
       custoTotalEstoque: current.custoTotalEstoque || row.custoTotalEstoque,
       custoMedioEstoque: current.custoMedioEstoque || row.custoMedioEstoque,
@@ -1998,7 +2052,13 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
         referencia,
         precoSamsung,
         precoSamsungPriceList: priceList.value,
-        origemPriceList: priceList.source,
+        origemPriceList: data.priceListError ? 'PRICE_LIST histórico indisponível — ' + priceList.source : priceList.source,
+        priceListDateReview: stock && data.historicalPriceList && stock.quantidade > 0 ? {
+          key: productVariantKey(stock.referencia2, stock.descricao),
+          missingDateQty: stock.priceListMissingDateQty,
+          missingSerialDateQty: stock.priceListMissingSerialDateQty,
+          historicalQty: stock.priceListHistoricalQty,
+        } : undefined,
         percentualPix: priceGuide?.percentualPix || 0,
         categoria: stock?.productType || (productType !== 'UNKNOWN' ? productType : ""),
         origemDados: fatorPendente ? "Categoria da carta sem fator de desconto — conferir antes de selecionar" : "APIs e cartas PDF",
@@ -2149,15 +2209,6 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
     const unknownLetters = new Set(pendingData.pdfItems.filter((item) => item.produtoCarta !== 'COMPUTER' && !getCampaignKind(item)).map((item) => item.arquivo));
     const alerts: string[] = [];
     if (pendingFactors.length) alerts.push(pendingFactors.length + ' modelo(s) com categoria sem fator de desconto. Confira em Desconsiderados antes de restaurar.');
-    if (pendingData.priceListError) alerts.push('PRICE_LIST histórico indisponível. Mantidos os preços do guia/original; confira as margens com Price List.');
-    else if (pendingData.historicalPriceList) {
-      const missingDates = pendingData.stockRows.some(item =>
-        String(item.stockType || item.TIPO_ESTOQUE || 'ESTOQUE').trim().toUpperCase()==='ESTOQUE' &&
-        toNumber(item.quantity || item.QUANTIDADE || item.SALDO)>0 &&
-        !datePeriod(item.priceListEntryDate ?? item.DATA_ENTRADA ?? item.dataEntrada)
-      );
-      if (missingDates) alerts.push('Há estoque sem a DATA ENTRADA real. Price List não está integralmente validado; confira a origem ao passar o mouse sobre Samsung Price List.');
-    }
     if (unknownLetters.size) alerts.push('Tipo de campanha não identificado: ' + [...unknownLetters].join(', ') + '. Confira em Exportar Cartas.');
     setErrorMsg(alerts.join(' '));
 
@@ -2451,7 +2502,30 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
       'Sem Ofertas'
     );
 
-    for(const name of workbook.SheetNames){ const ws=workbook.Sheets[name]; if(!ws?.['!ref']) continue; const range=XLSX.utils.decode_range(ws['!ref']); for(let c=range.s.c;c<=range.e.c;c++){ const header=String(ws[XLSX.utils.encode_cell({r:0,c})]?.v||''); if(header.includes('MARGEM')||header==='% TABELA PIX') for(let r=1;r<=range.e.r;r++){const cell=ws[XLSX.utils.encode_cell({r,c})];if(cell?.t==='n')cell.z='0.00%';}} ws['!autofilter']={ref:ws['!ref']}; }
+    const moneyHeaders = new Set([
+      'PREÇO SAMSUNG TABELA ORIGINAL','PREÇO SAMSUNG (PRICE LIST)','PREÇO REBATE SAMSUNG','PREÇO TELECEL',
+      'TOTAL DESCONTO TELECEL','DESCONTO REBATE','DESCONTO TRADE IN','DESCONTO BOGO','DESCONTO SIP',
+      'DESCONTOS GERAIS','TOTAL DESCONTO (TELECEL + SAMSUNG)','PREÇO PROMOCIONAL (TELECEL + SAMSUNG)',
+      'CUSTO TOTAL EM ESTOQUE','CUSTO MÉDIO ESTOQUE','TOTAL PRICE','SUGESTÃO SSG','ONLINE MAIS BARATO',
+      'NOVO CUSTO MÉDIO ESTOQUE (PRICE)','PRICE REBATE','PRICE TRADE IN','PRICE BOGO','PRICE SIP',
+      'PRICE CAMPANHA','VERBA TOTAL','OFERTA ATUAL','DIFERENÇA P/ MAIS BARATA',
+    ]);
+    for (const name of workbook.SheetNames) {
+      const ws = workbook.Sheets[name];
+      if (!ws?.['!ref']) continue;
+      const range = XLSX.utils.decode_range(ws['!ref']);
+      for (let c=range.s.c;c<=range.e.c;c++) {
+        const header = String(ws[XLSX.utils.encode_cell({r:0,c})]?.v || '');
+        const format = header.includes('MARGEM') || header==='% TABELA PIX' ? '0.00%'
+          : moneyHeaders.has(header) ? '"R$" #,##0.00' : null;
+        if (!format) continue;
+        for (let r=1;r<=range.e.r;r++) {
+          const cell=ws[XLSX.utils.encode_cell({r,c})];
+          if (cell?.t==='n') cell.z=format;
+        }
+      }
+      ws['!autofilter']={ref:ws['!ref']};
+    }
     XLSX.writeFile(workbook, `comparativo_ofertas_${Date.now()}.xlsx`);
   };
 
@@ -2769,8 +2843,9 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
   };
   const display = (value: unknown, kind: string) => value === null || value === undefined || value === '' ? '—' : kind === 'pct' ? formatPercent(Number(value)) : kind === 'qty' ? formatNumber(Number(value)) : kind === 'money' ? formatMoney(Number(value)) : String(value);
   const updateValue = (rowKey: string, key: string, raw: string, kind: string) => {
-    const value = raw.trim() === '' ? null : Number(raw.includes(',') ? raw.replace(/\./g,'').replace(',', '.') : raw);
-    if(value !== null && !Number.isFinite(value)) return false;
+    const empty = raw.trim() === '';
+    const value = empty ? null : parseEditableValue(raw,kind);
+    if (!empty && (value === null || !Number.isFinite(value))) return false;
     if (kind === 'pct' && value !== null && (value < 0 || value > 100)) return false;
     if (kind === 'qty' && value !== null && (!Number.isInteger(value) || value < 0)) return false;
     if (key === 'precoSamsungPriceList' && (value === null || value <= 0)) return false;
@@ -3078,7 +3153,30 @@ export default function ComparativosModule({ currentUser }: { currentUser?: any 
                     return <td key={c.key} style={{ ...getColumnStyle(c.key), backgroundColor, color }}
                       className={`border-b border-r border-slate-300 px-2 py-1.5 whitespace-nowrap overflow-hidden text-right tabular-nums ${margemBaixa || c.key==='precoPromocional' ? 'font-bold' : ''} ${c.key==='descricao'?'sticky left-0 z-20 text-left font-semibold':''}`}>
                       {c.key==='descricao' ? <div className="flex items-center gap-2"><span draggable onDragStart={e=>{setDraggedRowKey(row.rowKey);e.dataTransfer.setData('text/plain',row.rowKey)}} onDragEnd={()=>setDraggedRowKey(null)} className="cursor-grab text-slate-400">⋮⋮</span><input aria-label="Incluir produto" type="checkbox" checked={row.isSelected} onChange={()=>toggleRowSelected(row.rowKey)}/><span className="truncate" title={row.descricao}>{row.descricao}</span></div>
-                      : c.edit ? <input key={String(value)} aria-label={c.label+' '+row.descricao} title={c.key==='precoSamsungPriceList'?row.origemPriceList:c.label} type="text" inputMode="decimal" defaultValue={value==null?'':String(c.kind==='pct'?Number(value)*100:value).replace('.',',')} onBlur={e=>{if(!updateValue(row.rowKey,c.key,e.target.value,c.kind)) {e.target.value=value==null?'':String(c.kind==='pct'?Number(value)*100:value).replace('.',',');setErrorMsg('Valor inválido em '+c.label+' de '+row.descricao+'. A alteração não foi aplicada.');}}} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur()}} placeholder="—" className="w-full rounded border border-slate-400/60 bg-transparent px-1 py-1 text-right text-inherit focus:border-blue-600 focus:outline-none"/>
+                      : c.edit ? <input key={String(value)} aria-label={c.label+' '+row.descricao} title={c.key==='precoSamsungPriceList'?row.origemPriceList:c.label} type="text" inputMode={c.kind==='qty'?'numeric':'decimal'}
+                          defaultValue={formatEditableValue(value,c.kind)}
+                          onFocus={e=>e.currentTarget.select()}
+                          onBlur={e=>{
+                            const original = formatEditableValue(value,c.kind);
+                            const raw = e.currentTarget.value;
+                            // Só visualizar a célula não arredonda o dado nem elimina a origem histórica.
+                            if (raw === original) return;
+                            if (!updateValue(row.rowKey,c.key,raw,c.kind)) {
+                              e.currentTarget.value = original;
+                              setErrorMsg('Valor inválido em '+c.label+' de '+row.descricao+'. A alteração não foi aplicada.');
+                            } else {
+                              const parsed = parseEditableValue(raw,c.kind);
+                              const nextValue = parsed === null
+                                ? (c.kind==='qty' || c.key==='sugestaoSsg' ? null : 0)
+                                : c.kind==='pct' ? parsed/100 : parsed;
+                              e.currentTarget.value = formatEditableValue(nextValue,c.kind);
+                            }
+                          }}
+                          onKeyDown={e=>{
+                            if(e.key==='Escape'){ e.currentTarget.value=formatEditableValue(value,c.kind);e.currentTarget.blur(); }
+                            if(e.key==='Enter')e.currentTarget.blur();
+                          }}
+                          placeholder="—" className="w-full rounded border border-slate-400/60 bg-transparent px-1 py-1 text-right text-inherit focus:border-blue-600 focus:outline-none"/>
                       : <span title={display(value,c.kind)} className="block truncate">{display(value,c.kind)}</span>}
                     </td>;
                   })}

@@ -13,6 +13,7 @@ import type { Kind, Scope, Scalar, Row, BurstRow } from './tim.core';
 import { TIM_ANNUAL_SCHEMA, validateAnnualPayload, readAnnualYear } from './tim.annual';
 import { TIM_ANNUAL_DETAILS_SCHEMA, validateDetails, queryTimDetails } from './tim.annual.details';
 import { stockSuggestions } from './tim.stock.recommendations';
+import { timStockInsights } from './tim.stock.insights';
 import { timUsersModule, TIM_USERS_SCHEMA } from './tim.users';
 
 type DB=Awaited<ReturnType<typeof open>>;
@@ -22,6 +23,16 @@ const secureEq=(a:string,b:string)=>{const x=Buffer.from(a), y=Buffer.from(b);re
 const q=(req:Request,k:string)=>typeof req.query[k]==='string'?String(req.query[k]).trim().slice(0,300):'';
 const errorMessage=(err:unknown)=>err instanceof Error?err.message:String(err);
 
+// CATEGORIA REAL já é normalizada para tim_stock.category durante o sync TIM.
+// Grupos de depósito são calculados sem modificar os valores originais no banco.
+const CHIP_EXCLUDE_SQL="UPPER(TRIM(COALESCE(category,''))) NOT IN ('CHIP','CHIPS')";
+const DEPOSIT_GROUP_SQL=`CASE
+ WHEN UPPER(TRIM(COALESCE(deposit,''))) IN ('NOVOS DISPONIVEIS','NOVOS DISPONÍVEIS') THEN 'Disponível'
+ WHEN UPPER(TRIM(COALESCE(deposit,''))) IN ('DEVOLVIDOS E DEFEITO','DEVOLVIDOS E DEFEITOS') THEN 'Devolvidos e defeito'
+ WHEN UPPER(TRIM(COALESCE(deposit,''))) IN ('MESA DEGUSTACAO','MESA DEGUSTAÇÃO') THEN 'Mesa degustação'
+ WHEN UPPER(TRIM(COALESCE(deposit,''))) IN ('TRADEIN OUTLET','TRADE-IN OUTLET') THEN 'Trade-in outlet'
+ WHEN UPPER(TRIM(COALESCE(deposit,''))) IN ('EM TRANSITO','EM TRÂNSITO') THEN 'Em trânsito'
+ ELSE 'Indisponível' END`;
 const STOCK_AGE_EXPR = "CAST(julianday('now','localtime') - julianday(COALESCE(NULLIF(entry_date,''), NULLIF(purchase_date,''))) AS INTEGER)";
 const stockAgeClause=(bucket:string)=>{
   switch(bucket){
@@ -272,19 +283,76 @@ export function createTimRoutes({prisma,dbPath}:Params){
       return res.json(result);
     }catch(e){console.error('[TIM] annual/details',errorMessage(e));return res.status(500).json({error:'Falha ao consultar detalhes anuais da TIM.'});}
   });
+  router.get('/stock/insights',async(req,res)=>{
+    const scope:Scope=res.locals.timScope, store=q(req,'store');
+    if(store&&!scope.network&&!scope.stores.includes(store))return res.status(403).json({error:'Filial não autorizada.'});
+    const filters={store,area:q(req,'area'),category:q(req,'category'),brand:q(req,'brand'),stock_age:q(req,'stock_age'),
+      search:q(req,'search'),available:q(req,'available')==='true',includeChip:q(req,'include_chip')!=='false',risk:q(req,'risk'),exportAll:q(req,'export')==='1'};
+    try{
+      const key=JSON.stringify(['stock-insights',res.locals.timUserId,scope.network,[...scope.stores].sort(),filters]);
+      const result=await timReadCache.load(key,async()=>{let db:DB|undefined;try{db=await connect();return await timStockInsights(db as any,scope,filters);}finally{if(db)await db.close().catch(()=>undefined);}});
+      return res.json(result);
+    }catch(e){console.error('[TIM] stock insights',errorMessage(e));return res.status(500).json({error:'Falha na análise de estoque TIM.'});}
+  });
   router.get('/stock/recommendations',async(req,res)=>{
     const mode=q(req,'mode');
     if(!['malote','remanejamento'].includes(mode))return res.status(400).json({error:'Tipo de sugestão inválido.'});
     const days=Math.min(60,Math.max(14,Number.parseInt(q(req,'days')||'30',10)||30));
     const scope:Scope=res.locals.timScope, store=q(req,'store');
     if(store&&!scope.network&&!scope.stores.includes(store))return res.status(403).json({error:'Filial não autorizada.'});
+    const all=q(req,'export')==='1';const includeChip=q(req,'include_chip')!=='false';
     try{
-      const key=JSON.stringify(['stock-recommendations',res.locals.timUserId,scope.network,[...scope.stores].sort(),mode,days,store]);
+      const key=JSON.stringify(['stock-recommendations',res.locals.timUserId,scope.network,[...scope.stores].sort(),mode,days,store,all,includeChip]);
       const result=await timReadCache.load(key,async()=>{
-        let db:DB|undefined;try{db=await connect();return await stockSuggestions(db as any,scope,mode as 'malote'|'remanejamento',days,store);}finally{if(db)await db.close().catch(()=>undefined);}
+        let db:DB|undefined;try{db=await connect();return await stockSuggestions(db as any,scope,mode as 'malote'|'remanejamento',days,store,all);}finally{if(db)await db.close().catch(()=>undefined);}
       });
       return res.json(result);
     }catch(e){console.error('[TIM] stock suggestions',errorMessage(e));return res.status(500).json({error:'Falha ao calcular sugestões de estoque TIM.'});}
+  });
+  // Drilldown seguro: respeita todos os filtros da posição e o escopo do usuário.
+  // Não atualiza estoque e não aplica movimentações.
+  router.get('/stock/drilldown',async(req,res)=>{
+    const dimension=q(req,'dimension'),name=q(req,'name');
+    if(!['deposit','brand'].includes(dimension)||!name)return res.status(400).json({error:'Selecione depósito ou fabricante válido.'});
+    const scope:Scope=res.locals.timScope, w=scopeWhere(scope),store=q(req,'store');
+    if(store&&!scope.network&&!scope.stores.includes(store))return res.status(403).json({error:'Filial não autorizada.'});
+    const where=[w.sql],args:Scalar[]=[...w.args];
+    for(const col of ['store','area','category','brand'] as const){
+      const value=q(req,col);
+      if(value){where.push(`${col}=?`);args.push(value);}
+    }
+    if(q(req,'include_chip')==='false')where.push(CHIP_EXCLUDE_SQL);
+    if(q(req,'available')==='true')where.push('available=1');
+    const age=stockAgeClause(q(req,'stock_age'));if(age)where.push(age);
+    const search=q(req,'search');
+    if(search){const cols=['store','deposit','product','model','product_code'];
+      where.push(`(${cols.map(col=>`instr(upper(COALESCE(${col},'')),upper(?))>0`).join(' OR ')})`);
+      args.push(...cols.map(()=>search));
+    }
+    where.push(dimension==='deposit'?`${DEPOSIT_GROUP_SQL}=?`:'brand=?');args.push(name);
+    const categoryFilter=q(req,'detail_category');
+    if(categoryFilter){where.push('category=?');args.push(categoryFilter);}
+    const modelFilter=q(req,'detail_model');
+    if(modelFilter){where.push('model=?');args.push(modelFilter);}
+    const clause=where.join(' AND ');
+    const page=Math.max(1,Math.min(10000,Number.parseInt(q(req,'page')||'1',10)||1));
+    const size=Math.max(10,Math.min(150,Number.parseInt(q(req,'size')||'80',10)||80));
+    let db:DB|undefined;
+    try{
+      db=await connect();await db.exec('BEGIN');
+      const summary=await db.get<{records:number;quantity:number}>(`SELECT COUNT(*) AS records,COALESCE(SUM(quantity),0) AS quantity FROM tim_stock WHERE ${clause}`,...args);
+      const categories=await db.all<{name:string;quantity:number}[]>(`SELECT category AS name,COALESCE(SUM(quantity),0) AS quantity FROM tim_stock WHERE ${clause} GROUP BY category ORDER BY quantity DESC,name LIMIT 100`,...args);
+      const models=await db.all<{name:string;quantity:number}[]>(`SELECT COALESCE(NULLIF(model,''),'SEM MODELO') AS name,COALESCE(SUM(quantity),0) AS quantity FROM tim_stock WHERE ${clause} GROUP BY COALESCE(NULLIF(model,''),'SEM MODELO') ORDER BY quantity DESC,name LIMIT 150`,...args);
+      const rows=await db.all(`SELECT store,deposit,product_code,product,model,category,brand,quantity,unit_price,cost_total,entry_date,purchase_date,available,
+        ${STOCK_AGE_EXPR} AS age_days FROM tim_stock WHERE ${clause}
+        ORDER BY store,category,model,product_code,id LIMIT ? OFFSET ?`,...args,size,(page-1)*size);
+      await db.exec('COMMIT');
+      return res.json({dimension,name,page,size,total:Number(summary?.records||0),quantity:Number(summary?.quantity||0),categories,models,rows});
+    }catch(err){
+      if(db)await db.exec('ROLLBACK').catch(()=>undefined);
+      console.error('[TIM] stock drilldown',errorMessage(err));
+      return res.status(500).json({error:'Falha ao detalhar estoque por depósito ou fabricante.'});
+    }finally{if(db)await db.close().catch(()=>undefined);}
   });
   router.get('/metadata',async(_req,res)=>{
     try{
@@ -323,12 +391,13 @@ export function createTimRoutes({prisma,dbPath}:Params){
     for(const col of allowed){const v=q(req,col);if(v){where.push(`${col}=?`);args.push(v);}}
     if(kind!=='stock'&&q(req,'liquid')==='true'){where.push("liquid_status='OK'");}
     if(kind==='stock'&&q(req,'available')==='true'){where.push('available=1');}
+    if(kind==='stock'&&q(req,'include_chip')==='false'){where.push(CHIP_EXCLUDE_SQL);}
     if(kind==='stock'){const stockAge=q(req,'stock_age');const ageClause=stockAgeClause(stockAge);if(ageClause)where.push(ageClause);}
     const search=q(req,'search');if(search){const cols=kind==='sales'?['store','seller','product','model','product_code','order_id']:kind==='services'?['store','seller','plan','modality']:['store','product','model','product_code','deposit'];where.push(`(${cols.map(c=>`instr(upper(COALESCE(${c},'')),upper(?))>0`).join(' OR ')})`);args.push(...cols.map(()=>search));}
     const clause=where.join(' AND '), t=table(kind), metric=METRICS[kind], primary=PRIMARY[kind];
     try{
       const cacheable=!q(req,'revision')&&q(req,'detailsOnly')!=='true';
-      const cacheKey=cacheable?JSON.stringify(['report',res.locals.timUserId,scope.network,[...scope.stores].sort(),kind,clause,args,q(req,'page'),q(req,'size'),q(req,'summaryOnly')]):null;
+      const cacheKey=cacheable?JSON.stringify(['report',res.locals.timUserId,scope.network,[...scope.stores].sort(),kind,clause,args,q(req,'page'),q(req,'size'),q(req,'summaryOnly'),q(req,'smart_all')]):null;
       const result=await timReadCache.load(cacheKey,async()=>{
       let db:DB|undefined;
       try{
@@ -350,10 +419,11 @@ export function createTimRoutes({prisma,dbPath}:Params){
         if(kind==='services'){groups.plans=await group('plan',200);groups.statuses=await group('status',100);groups.modalities=await group('modality',200);}
         if(kind==='stock'){
           groups.products=await db.all(`SELECT product_code AS code,MAX(model) AS name,${metric} FROM ${t} WHERE ${clause} GROUP BY product_code ORDER BY ${primary} DESC LIMIT 250`,...args);
-          groups.deposits=await group('deposit',250);
+          groups.deposits=await db.all(`SELECT ${DEPOSIT_GROUP_SQL} AS name, ${metric} FROM ${t} WHERE ${clause}
+             GROUP BY ${DEPOSIT_GROUP_SQL} ORDER BY ${primary} DESC,name`,...args);
           groups.brands=await group('brand',100);
           const smartRows=await db.all(`SELECT store,deposit,product_code,product,model,category,quantity,available,entry_date,purchase_date FROM ${t} WHERE ${clause} ORDER BY store,category,model`,...args);
-          groups.smart=buildSmartStock(smartRows).slice(0,500);
+          groups.smart=q(req,'smart_all')==='1'?buildSmartStock(smartRows):buildSmartStock(smartRows).slice(0,500);
         }
       }
       const size=Math.min(200,Math.max(10,Number.parseInt(q(req,'size')||'50',10)||50));
