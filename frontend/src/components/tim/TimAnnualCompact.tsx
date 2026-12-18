@@ -17,7 +17,7 @@ const aggregate=(rows:Line[],key:(r:Line)=>string)=>{
   return [...output.values()].sort((a,b)=>b.total-a.total||a.name.localeCompare(b.name,'pt-BR'));
 };
 const safeYearDays=(y:number)=>Math.round((Date.UTC(y+1,0,1)-Date.UTC(y,0,1))/86400000);
-const projection=(year:AnnualYear,metric:MetricName):number|null=>{
+export const projection=(year:AnnualYear,metric:MetricName):number|null=>{
   const periods=[...year.months].sort((a,b)=>a.month.localeCompare(b.month));
   if(!periods.length||periods.some((p,i)=>p.month!==`${year.year}-${String(i+1).padStart(2,'0')}`))return null;
   const last=periods[periods.length-1];

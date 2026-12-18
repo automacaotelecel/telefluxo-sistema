@@ -3,6 +3,8 @@ import { BarChart3, CalendarDays,ChevronRight,Crown,LogOut,Menu,RefreshCw,Wallet
 import MotorolaWorkspace from './MotorolaWorkspace';
 import BrandLogo from './BrandLogo';
 import { API as TIM_API,timGet } from './tim/timApi';
+import { projection as timAnnualProjection } from './tim/TimAnnualCompact';
+import type { AnnualResult } from './tim/TimAnnualCompact';
 import { brasilToday,formatMoney,motorolaSummary } from '../lib/motorolaApi';
 import type {MotorolaSummary} from '../lib/motorolaApi';
 import './ExecutiveHomeShell.css';
@@ -92,6 +94,7 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
   const [periodData,setPeriodData]=useState<PeriodGroup|null>(null);
   const [samsungMonthlyTrend,setSamsungMonthlyTrend]=useState<number|null>(null);
   const [samsungAnnualTrend,setSamsungAnnualTrend]=useState<number|null>(null);
+  const [timAnnualTrend,setTimAnnualTrend]=useState<number|null>(null);
   const [motorolaAnnual,setMotorolaAnnual]=useState<MotorolaSummary|null>(null);
   const selectedRange=useMemo<Interval>(()=>mode==='today'?{start:today,end:today}:mode==='month'?currentMonth:activeCustom,
     [mode,today,currentMonth.start,currentMonth.end,activeCustom.start,activeCustom.end]);
@@ -119,7 +122,12 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
       fetchRange(currentMonth),
       fetchRange(selectedRange),
       motorolaSummary(today.slice(0,4)+'-01-01',today).catch(()=>null),
-    ]).then(([d,m,p,annual])=>{
+      // Mesma projeção usada na TIM para "Tendência + Boost".
+      // A API anual já consolida histórico e operação atual, sem duplicar meses.
+      timGet<AnnualResult>(`annual/summary?year=${today.slice(0,4)}&previous=${Number(today.slice(0,4))-1}`)
+        .then(result=>timAnnualProjection(result.current,'total'))
+        .catch(()=>null),
+    ]).then(([d,m,p,annual,timProjection])=>{
       if(!alive)return;
       setTodayData({samsung:d[0],tim:d[1],motorola:d[2]});
       setMonthData({samsung:m[0],tim:m[1],motorola:m[2]});
@@ -127,7 +135,8 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
       setMotorolaAnnual(annual);
       const samsungTrend=m[0] as Snapshot&{monthlyTrend?:number;annualTrend?:number};
       setSamsungMonthlyTrend(typeof samsungTrend.monthlyTrend==='number'?samsungTrend.monthlyTrend:null);
-      setSamsungAnnualTrend(typeof samsungTrend.annualTrend==='number'?samsungTrend.annualTrend:null);
+      setSamsungAnnualTrend(typeof samsungTrend.annualTrend==='number'&&Number.isFinite(samsungTrend.annualTrend)?samsungTrend.annualTrend:null);
+      setTimAnnualTrend(typeof timProjection==='number'&&Number.isFinite(timProjection)?timProjection:null);
       const notes=[...d,...m,...p].filter(item=>!item.complete).map(item=>item.note).filter(Boolean) as string[];
       setWarnings([...new Set(notes)]);
     }).catch(err=>{if(alive)setWarnings([err instanceof Error?err.message:'Falha ao carregar resumo executivo.'])})
@@ -151,7 +160,28 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
   }):[];
   const monthProjection=monthly.full&&monthly.total!==null?
     (monthly.total/Number(today.slice(8,10)))*new Date(Number(today.slice(0,4)),Number(today.slice(5,7)),0).getDate():null;
-  // Anual consolidado não pode ser projetado sem o histórico completo de Motorola.
+  // Samsung: tendência anual oficial existente no módulo Samsung.
+  // TIM: a mesma função de projeção anual de Vendas + Boost já usada no módulo TIM.
+  // Motorola: único cálculo novo, usando o acumulado anual manual até a data informada.
+  // Os três resultados se somam somente quando todos estiverem disponíveis.
+  const annualStart=`${today.slice(0,4)}-01-01`;
+  const annualEnd=`${today.slice(0,4)}-12-31`;
+  const motorolaAsOf=motorolaAnnual?.asOf??null;
+  const motorolaAnnualTrend=motorolaAnnual?.method==='annual'&&
+    typeof motorolaAnnual.revenue==='number'&&Number.isFinite(motorolaAnnual.revenue)&&
+    motorolaAsOf!==null&&motorolaAsOf>=annualStart&&motorolaAsOf<=today
+      ? Math.round(motorolaAnnual.revenue*daysBetween(annualStart,annualEnd)/daysBetween(annualStart,motorolaAsOf)*100)/100
+      : null;
+  const annualParts=[
+    {label:'Samsung',value:samsungAnnualTrend},
+    {label:'TIM + Boost',value:timAnnualTrend},
+    {label:'Motorola',value:motorolaAnnualTrend},
+  ];
+  const annualReady=annualParts.every(item=>typeof item.value==='number'&&Number.isFinite(item.value));
+  const annualProjection=annualReady?Math.round(annualParts.reduce((sum,item)=>sum+(item.value??0),0)*100)/100:null;
+  const annualNote=annualReady
+    ? 'Samsung + TIM (Vendas + Boost) + Motorola'
+    : `Aguardando: ${annualParts.filter(item=>typeof item.value!=='number'||!Number.isFinite(item.value)).map(item=>item.label).join(', ')}`;
   const select=(next:'executive_home'|'samsung'|'tim'|'motorola')=>{setMobileOpen(false);onNavigate(next);};
   return <div className="exec-shell">
     <aside className={`exec-sidebar${mobileOpen?' show':''}`}>
@@ -193,7 +223,7 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
           <article><div><span>FATURAMENTO DO DIA</span><CalendarDays size={19}/></div><strong>{money(daily.total)}</strong><small>{daily.full?'Samsung + TIM + Motorola':'Consolidado parcial · confira operações'}</small></article>
           <article><div><span>FATURAMENTO DO MÊS</span><Wallet size={19}/></div><strong>{money(monthly.total)}</strong><small>{monthly.full?'Acumulado do mês':'Consolidado parcial · confira operações'}</small></article>
           <article><div><span>TENDÊNCIA MÊS</span><BarChart3 size={19}/></div><strong>{money(monthProjection)}</strong><small>{monthProjection!=null?'Estimativa linear baseada no mês atual':`Aguardando as três operações${samsungMonthlyTrend!==null?' · Samsung disponível':''}`}</small></article>
-          <article><div><span>TENDÊNCIA ANO</span><BarChart3 size={19}/></div><strong>{'—'}</strong><small>Histórico consolidado pendente{typeof samsungAnnualTrend==='number'?' · Samsung disponível':''}</small></article>
+          <article><div><span>TENDÊNCIA ANO</span><BarChart3 size={19}/></div><strong>{annualProjection===null?'—':formatMoney(annualProjection)}</strong><small>{annualNote}</small></article>
         </div>
         <section className="exec-surface">
           <div className="exec-surface-head"><div><span>OPERAÇÕES</span><h2>Faturamento por operação</h2><p>Valores reais no período de {periodLabel(selectedRange)}</p></div>
@@ -226,3 +256,4 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
     </section>
   </div>;
 }
+
