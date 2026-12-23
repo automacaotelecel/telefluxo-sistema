@@ -1,3 +1,4 @@
+import { PRESIDENT_DEPARTMENT } from '../security/menuProfiles';
 import { financialView } from "./financialView";
 import { expenseReport, paymentLabel } from "./expenseReport";
 /**
@@ -355,34 +356,49 @@ export function createFinanceiroRoutes({prisma,databaseDir}:Setup){
    await db.run('DELETE FROM stage_titles WHERE snapshot_id=?',id);res.json({ok:true});
  }));
 
- // Controle do menu: o frontend só exibe a opção quando a sessão pertence ao Rufino.
- // Proteção das consultas permanece obrigatória nas rotas abaixo.
- router.get('/access',done(async(req,res)=>{
-   const id=String(process.env.FINANCE_RUFINO_USER_ID||'').trim();
-   const token=String(req.header('authorization')||'').replace(/^Bearer\s+/i,'').trim();
-   const uid=readMetasToken(token);
-   if(!id||!uid||uid!==id)return res.json({canRead:false});
-   const actor=await prisma.user.findUnique({where:{id:uid}});
-   const canRead=Boolean(actor && verifyMetasToken(token,actor.password)===uid &&
-     normalize(actor.status)==='ACTIVE' && normalize(actor.department)==='PERFIL_PRESIDENCIA');
-   return res.json({canRead});
+ // Menu e consultas usam a mesma sessão do login. Nunca aceite perfil ou ID do cliente.
+ async function financeAccess(req: Request): Promise<200 | 401 | 403> {
+   const session = String(req.header('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+   const uid = readMetasToken(session);
+   if (!uid) return 401;
+   const actor = await prisma.user.findUnique({
+     where: { id: uid },
+     select: { password: true, status: true, department: true }
+   });
+   if (!actor || verifyMetasToken(session, actor.password) !== uid || normalize(actor.status) !== 'ACTIVE')
+     return 401;
+   if (normalize(actor.department) !== PRESIDENT_DEPARTMENT) return 403;
+
+   // Preserve uma restrição individual já existente, sem exigir configuração no Render.
+   const pinned = String(process.env.FINANCE_RUFINO_USER_ID || '').trim();
+   if (pinned) return uid === pinned ? 200 : 403;
+
+   // Sem vínculo explícito, só há acesso se o cadastro identificar uma única Presidência ativa.
+   const active = await prisma.$queryRaw<Array<{ id: string }>>`
+     SELECT id FROM "User"
+     WHERE UPPER(TRIM(department)) = ${PRESIDENT_DEPARTMENT}
+       AND UPPER(TRIM(status)) = 'ACTIVE'
+     LIMIT 2
+   `;
+   return active.length === 1 && active[0]?.id === uid ? 200 : 403;
+ }
+
+ router.get('/access', done(async (req, res) => {
+   res.set('Cache-Control', 'private, no-store');
+   res.json({ canRead: (await financeAccess(req)) === 200 });
  }));
 
- // Exclusividade REAL, não apenas menu oculto: identidade do Rufino validada pelo login normal.
- router.use(async(req,res,next)=>{
+ router.use(async (req, res, next) => {
    try {
-     const id=String(process.env.FINANCE_RUFINO_USER_ID||'').trim();
-     if(!id)return res.status(503).json({error:'FINANCE_RUFINO_USER_ID ainda não configurado no Render.'});
-     const token=String(req.header('authorization')||'').replace(/^Bearer\s+/i,'').trim();
-     const uid=readMetasToken(token);
-     if(!uid)return res.status(401).json({error:'Sessão inválida. Entre novamente no TeleFluxo.'});
-     const actor=await prisma.user.findUnique({where:{id:uid}});
-     if(!actor||verifyMetasToken(token,actor.password)!==uid||normalize(actor.status)!=='ACTIVE')
-       return res.status(401).json({error:'Sessão expirada ou inválida.'});
-     if(uid!==id||normalize(actor.department)!=='PERFIL_PRESIDENCIA')
-       return res.status(403).json({error:'Contas a Pagar é exclusivo da Presidência.'});
+     res.set('Cache-Control', 'private, no-store');
+     const status = await financeAccess(req);
+     if (status === 401) return res.status(401).json({ error: 'Sessão inválida. Entre novamente no TeleFluxo.' });
+     if (status === 403) return res.status(403).json({ error: 'Contas a Pagar é exclusivo da conta autorizada da Presidência.' });
      next();
-   }catch(e){console.error('[Financeiro] autorização',e);res.status(500).json({error:'Falha na autorização financeira.'});}
+   } catch (e) {
+     console.error('[Financeiro] autorização', e);
+     res.status(500).json({ error: 'Falha na autorização financeira.' });
+   }
  });
 
  router.get('/meta',done(async(_req,res)=>{
