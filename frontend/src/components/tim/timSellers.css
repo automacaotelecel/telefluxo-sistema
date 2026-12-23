@@ -1,0 +1,310 @@
+.tsm {
+  color: #11274b;
+  font-size: 13px;
+  min-width: 0;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.tsm :is(button, input, select) {
+  font: inherit;
+  color: inherit;
+}
+.tsm button {
+  cursor: pointer;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  background: none;
+  border: none;
+  font-weight: 650;
+  padding: 8px;
+  white-space: nowrap;
+}
+.tsm button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.tsm :is(button, input, select):focus-visible {
+  outline: 2px solid #2686ff;
+  outline-offset: -2px;
+}
+.tsm-top,
+.tsm-bar,
+.tsm-tabs,
+.tsm-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.tsm-top {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.tsm-top span,
+.tsm p,
+.tsm small,
+.tsm-tabs span {
+  color: #52657d;
+  font-size: 12px;
+}
+.tsm p {
+  padding: 12px 16px;
+  margin: 0;
+  line-height: 1.5;
+}
+.tsm-bar,
+.tsm-panel,
+.tsm-cards button {
+  background: white;
+  border: 1px solid #dfe7f3;
+  border-radius: 15px;
+  box-shadow: 0 4px 12px #12357806;
+}
+.tsm-bar {
+  align-items: flex-end;
+  padding: 14px;
+}
+.tsm label {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  color: #455875;
+  font-weight: 650;
+  max-width: 100%;
+}
+.tsm :is(input, select) {
+  border: 1px solid #d5dfee;
+  background: white;
+  border-radius: 9px;
+  height: 38px;
+  padding: 0 10px;
+  min-width: 0;
+  width: 100%;
+  max-width: 295px;
+  color: #132e59;
+  font-size: 13px;
+}
+.tsm-switch {
+  background: #eff4fb;
+  border-radius: 10px;
+  padding: 3px;
+  gap: 0;
+}
+.tsm-switch button {
+  border-radius: 8px;
+  padding: 8px 14px;
+}
+.tsm-switch [aria-pressed='true'],
+.tsm .tsm-export {
+  background: #002c9e;
+  color: #fff;
+}
+.tsm .tsm-export {
+  margin-left: auto;
+  min-height: 38px;
+  padding: 8px 16px;
+  border-radius: 9px;
+}
+.tsm-cards {
+  display: grid;
+  grid-template-columns: 1.35fr repeat(4, 1fr);
+  gap: 10px;
+  margin: 14px 0;
+}
+.tsm-cards button {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 16px;
+  white-space: normal;
+  text-align: left;
+}
+.tsm-cards button:hover {
+  border-color: #3f75e1;
+}
+.tsm-cards button:first-child {
+  background: linear-gradient(120deg, #002188, #0748cd);
+  color: white;
+  border: none;
+}
+.tsm-cards button:first-child :is(small, strong) {
+  color: white;
+}
+.tsm-cards strong {
+  font-size: clamp(18px, 1.55vw, 26px);
+  letter-spacing: -0.04em;
+  color: #003399;
+}
+.tsm small {
+  font-weight: 450;
+}
+.tsm-tabs {
+  border-bottom: 1px solid #e3eaf4;
+  gap: 4px;
+  padding: 0 10px;
+}
+.tsm-tabs button {
+  padding: 14px 12px;
+  color: #536781;
+  border-bottom: 3px solid transparent;
+}
+.tsm-tabs [aria-pressed='true'] {
+  color: #0034ac;
+  border-bottom-color: #ed0034;
+}
+.tsm-tabs span {
+  margin-left: auto;
+  padding: 8px;
+}
+.tsm-scroll {
+  overflow: auto;
+  max-height: 58vh;
+  overscroll-behavior: contain;
+}
+.tsm table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+  width: 100%;
+  white-space: nowrap;
+  text-align: right;
+}
+.tsm :is(th, td) {
+  padding: 12px 14px;
+  border-bottom: 1px solid #e8edf6;
+  background: white;
+  text-align: right;
+}
+.tsm :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  text-align: left;
+  z-index: 1;
+  box-shadow: 1px 0 #e7edf4;
+}
+.tsm :is(th, tfoot td) {
+  position: sticky;
+  top: 0;
+  background: #f2f6fc;
+  color: #294571;
+  z-index: 2;
+  font-weight: 750;
+}
+.tsm tfoot td {
+  top: auto;
+  bottom: 0;
+  background: #e7efff;
+}
+.tsm :is(th, tfoot td):first-child {
+  z-index: 3;
+}
+.tsm table button {
+  padding: 0;
+}
+.tsm td button {
+  color: #00349e;
+  white-space: normal;
+  text-align: left;
+  max-width: 270px;
+  min-width: 155px;
+}
+.tsm td button.tsm-focus {
+  min-width: 0;
+  justify-content: flex-end;
+  text-decoration: underline;
+  text-decoration-color: #b8ccf7;
+  text-underline-offset: 3px;
+}
+.tsm .tsm-clear {
+  background: #eaf2ff;
+  color: #00349e;
+  margin: 10px 0;
+  border-radius: 8px;
+}
+.tsm td button svg {
+  flex-shrink: 0;
+}
+.tsm-panel tbody tr {
+  cursor: pointer;
+}
+.tsm tbody tr:hover td {
+  background: #f0f7ff;
+}
+.tsm-detail {
+  box-sizing: border-box;
+  width: min(1380px, 96vw);
+  height: 90dvh;
+  border: none;
+  margin: auto;
+  padding: 22px;
+  border-radius: 18px;
+  background: white;
+  overflow: auto;
+}
+.tsm-detail::backdrop {
+  background: #04183999;
+}
+.tsm-detail h2 {
+  font-size: 20px;
+  margin: 5px 0;
+}
+.tsm-detail .tsm-bar {
+  border: 0;
+  box-shadow: none;
+  padding: 12px 0 0;
+}
+.tsm-detail .tsm-scroll {
+  max-height: 55dvh;
+}
+.tsm-detail :is(td, th) {
+  text-align: left;
+}
+@media (max-width: 1150px) {
+  .tsm-cards {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+@media (max-width: 700px) {
+  .tsm-cards {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .tsm-cards button:first-child {
+    grid-column: span 2;
+  }
+  .tsm-cards button {
+    padding: 11px;
+  }
+  .tsm-bar label,
+  .tsm :is(input, select) {
+    width: 100%;
+    max-width: 100%;
+  }
+  .tsm-tabs button {
+    font-size: 12px;
+    padding: 10px 6px;
+  }
+  .tsm td button {
+    min-width: 100px;
+    max-width: 130px;
+  }
+  .tsm :is(td, th) {
+    padding: 10px 8px;
+  }
+  .tsm-detail {
+    padding: 12px;
+  }
+  .tsm .tsm-export {
+    padding: 8px;
+  }
+  .tsm-switch button {
+    padding: 8px;
+  }
+  .tsm-bar {
+    gap: 8px;
+  }
+  .tsm td:first-child {
+    max-width: 145px;
+    white-space: normal;
+  }
+}

@@ -37,6 +37,7 @@ import os from 'os';
 import { contractRoutes } from './modules/clark/contracts/contract.routes'; // A rota da nova IA de contrato - claude
 import multer from 'multer';
 import { createMotorolaRoutes } from './modules/motorola/motorola.routes';
+import { createFinanceiroRoutes } from './modules/financeiro/financeiro.routes';
 import {
   analisarPrecosOnlineController,
   baixarRelatorioPrecosOnlineController,
@@ -619,6 +620,11 @@ app.use('/api/notifications', createPushRoutes({
   },
 }));
 
+// CONTAS A PAGAR — DIRETORIA RUFINO
+app.use('/api/contas-pagar', createFinanceiroRoutes({
+  prisma,
+  databaseDir: DATABASE_DIR,
+}));
 
 app.use('/uploads', express.static(path.join(ROOT_DIR, 'uploads')));
 

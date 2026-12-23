@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS tim_user_stores (
   PRIMARY KEY (user_id, store),
   FOREIGN KEY (user_id) REFERENCES tim_users(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS tim_store_accounts (
+ user_id TEXT PRIMARY KEY REFERENCES tim_users(id) ON DELETE CASCADE
+);
 CREATE INDEX IF NOT EXISTS idx_tim_users_manager ON tim_users(manager_id);
 `;
 
@@ -83,7 +86,8 @@ const verifySignature=(token:string):{uid:string;ver:number}|null=>{
 };
 const publicIdentity=async(db:Db,u:TimUser):Promise<TimIdentity>=>{
   const rows=await db.all<{store:string}[]>('SELECT store FROM tim_user_stores WHERE user_id=? ORDER BY store',u.id);
-  return {id:u.id,name:u.name,email:u.email,role:u.role,operation:'TIM',isAdmin:u.role===roleManager,allowedStores:rows.map(r=>r.store),authSource:'TIM_LOCAL',active:u.active===1};
+  const storeAccount=u.role===roleCoordinator && await db.get('SELECT 1 FROM tim_store_accounts WHERE user_id=?',u.id);
+  return {id:u.id,name:u.name,email:u.email,role:storeAccount?'LOJA_TIM':u.role,operation:'TIM',isAdmin:u.role===roleManager,allowedStores:rows.map(r=>r.store),authSource:'TIM_LOCAL',active:u.active===1};
 };
 const publicUser=async(db:Db,u:TimUser)=>({...await publicIdentity(db,u),managerId:u.manager_id,createdAt:u.created_at,updatedAt:u.updated_at});
 const tryIdentity=async(db:Db,token:string):Promise<Authenticated|null>=>{
@@ -92,6 +96,7 @@ const tryIdentity=async(db:Db,token:string):Promise<Authenticated|null>=>{
   if(!u||u.active!==1||u.auth_version!==value.ver)return null;
   const identity=await publicIdentity(db,u);
   const scope:Scope=u.role===roleManager?{network:true,stores:[]}:{network:false,stores:identity.allowedStores};
+  if(identity.role==='LOJA_TIM'&&scope.stores.length!==1)return null;
   return {identity,scope,version:u.auth_version};
 };
 const failures=new Map<string,{count:number;until:number}>();
@@ -176,6 +181,10 @@ export function timUsersModule(connect:()=>Promise<Db>){
     if(stores.some(s=>!allowed.has(s)))throw new Error('Uma ou mais filiais não existem na base TIM.');
     return stores;
   };
+  const validateProfile=(role:unknown,stores:string[])=>{
+    if(role!==roleCoordinator&&role!=='LOJA_TIM')throw new Error('Perfil de filial inválido.');
+    if(role==='LOJA_TIM'&&stores.length!==1)throw new Error('O acesso de loja exige exatamente uma filial.');
+  };
   router.post('/users',async(req,res)=>{
     if(!usableName(req.body?.name)||!emailRegex.test(normalizeEmail(req.body?.email))||!strongPassword(req.body?.password))return res.status(400).json({error:'Nome, email válido e senha de 12 a 128 caracteres são obrigatórios.'});
     const manager=(res.locals.timUser as Authenticated).identity;
@@ -183,7 +192,10 @@ export function timUsersModule(connect:()=>Promise<Db>){
     try{
       db=await connect();const stores=await storesAllowed(db,req.body?.stores),hash=await passwordHash(req.body.password),date=now(),id=crypto.randomUUID();
       await db.exec('BEGIN IMMEDIATE');transaction=true;
+      const role=req.body.role??roleCoordinator;
+      validateProfile(role,stores);
       await db.run('INSERT INTO tim_users(id,name,email,password_hash,role,active,manager_id,auth_version,created_at,updated_at) VALUES(?,?,?,?,?,1,?,1,?,?)',id,req.body.name.trim(),normalizeEmail(req.body.email),hash,roleCoordinator,manager.id,date,date);
+      if(role==='LOJA_TIM')await db.run('INSERT INTO tim_store_accounts(user_id) VALUES(?)',id);
       for(const s of stores)await db.run('INSERT INTO tim_user_stores(user_id,store) VALUES(?,?)',id,s);
       await db.exec('COMMIT');transaction=false;return res.status(201).json({ok:true,id});
     }catch(e){if(/UNIQUE constraint/i.test(errorText(e)))return res.status(409).json({error:'Já existe um usuário TIM com esse email.'});if(/filial|filiais/i.test(errorText(e)))return res.status(400).json({error:errorText(e)});console.error('[TIM users] create',errorText(e));return res.status(500).json({error:'Falha ao cadastrar coordenador.'});}
@@ -197,6 +209,9 @@ export function timUsersModule(connect:()=>Promise<Db>){
       if(!old||old.role!==roleCoordinator)return res.status(404).json({error:'Coordenador TIM não encontrado.'});
       const stores=await storesAllowed(db,req.body?.stores),hash=req.body?.password?await passwordHash(req.body.password):null;
       await db.exec('BEGIN IMMEDIATE');transaction=true;
+      const role=(await publicIdentity(db,old)).role;
+      if(req.body.role!=null&&req.body.role!==role)throw new Error('Perfil de filial fixo. Cadastre uma nova conta para trocar o perfil.');
+      validateProfile(role,stores);
       await db.run(`UPDATE tim_users SET name=?,email=?,password_hash=COALESCE(?,password_hash),auth_version=auth_version+1,updated_at=? WHERE id=?`,req.body.name.trim(),normalizeEmail(req.body.email),hash,now(),old.id);
       await db.run('DELETE FROM tim_user_stores WHERE user_id=?',old.id);
       for(const s of stores)await db.run('INSERT INTO tim_user_stores(user_id,store) VALUES(?,?)',old.id,s);

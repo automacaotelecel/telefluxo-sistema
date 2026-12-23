@@ -1,13 +1,15 @@
 import { useEffect,useMemo,useState } from 'react';
-import { BarChart3, CalendarDays,ChevronRight,Crown,LogOut,Menu,RefreshCw,Wallet } from 'lucide-react';
+import { BarChart3, CalendarDays,ChevronRight,Crown,LogOut,Menu,RefreshCw,Wallet,PanelLeftClose,PanelLeftOpen } from 'lucide-react';
 import MotorolaWorkspace from './MotorolaWorkspace';
-import BrandLogo from './BrandLogo';
+import ContasAPagarDiretoria from './ContasAPagarDiretoria';
+import { Landmark } from 'lucide-react';
 import { API as TIM_API,timGet } from './tim/timApi';
 import { projection as timAnnualProjection } from './tim/TimAnnualCompact';
 import type { AnnualResult } from './tim/TimAnnualCompact';
 import { brasilToday,formatMoney,motorolaSummary } from '../lib/motorolaApi';
 import type {MotorolaSummary} from '../lib/motorolaApi';
 import './ExecutiveHomeShell.css';
+import './ExecutiveRufinoRefresh.css';
 
 type Props={currentUser:any;view:string;onNavigate:(view:string)=>void;onLogout:()=>void};
 type Interval={start:string;end:string};
@@ -76,7 +78,6 @@ function parseResult<T>(result:PromiseSettledResult<T>,name:string):T|Error{
   return result.status==='fulfilled'?result.value:new Error(`${name}: ${result.reason instanceof Error?result.reason.message:String(result.reason)}`);
 }
 function snapshotOrEmpty(result:Snapshot|Error):Snapshot{return result instanceof Error?empty(result.message):result;}
-const tile=(brand:Brand)=><span className={`exec-mark exec-mark-${brand.toLowerCase()}`} aria-hidden="true"><BrandLogo brand={brand} /></span>;
 
 export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout}:Props){
   const today=dayIso();
@@ -86,6 +87,9 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
   const [customTo,setCustomTo]=useState(today);
   const [activeCustom,setActiveCustom]=useState<Interval>(currentMonth);
   const [mobileOpen,setMobileOpen]=useState(false);
+  // Exibição do menu usa o perfil existente. Proteção dos dados continua no backend.
+  const financeAllowed=String(currentUser?.department||'').trim().toUpperCase()==='PERFIL_PRESIDENCIA';
+  const [sidebarCollapsed,setSidebarCollapsed]=useState(false);
   const [version,setVersion]=useState(0);
   const [loading,setLoading]=useState(true);
   const [warnings,setWarnings]=useState<string[]>([]);
@@ -182,17 +186,51 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
   const annualNote=annualReady
     ? 'Samsung + TIM (Vendas + Boost) + Motorola'
     : `Aguardando: ${annualParts.filter(item=>typeof item.value!=='number'||!Number.isFinite(item.value)).map(item=>item.label).join(', ')}`;
-  const select=(next:'executive_home'|'samsung'|'tim'|'motorola')=>{setMobileOpen(false);onNavigate(next);};
-  return <div className="exec-shell">
-    <aside className={`exec-sidebar${mobileOpen?' show':''}`}>
-      <div className="exec-sidebar-brand" onClick={()=>select('executive_home')} role="button" tabIndex={0} onKeyDown={e=>{if(e.key==='Enter')select('executive_home')}}><img src="/Logotipo_Telefluxo.png" alt="TeleFluxo" /><div><strong>TELE<span>FLUXO</span></strong><small>GRUPO TELECEL</small></div></div>
+  const select=(next:'executive_home'|'samsung'|'tim'|'motorola'|'financeiro_diretoria')=>{setMobileOpen(false);onNavigate(next);};
+  return <div className={`exec-shell exec-shell--rufino${sidebarCollapsed?' exec-shell--collapsed':''}`}>
+    <aside className={`exec-sidebar${mobileOpen?' show':''}`} aria-label="Menu da Presidência">
+      <div className="exec-sidebar-head">
+        <button className="exec-sidebar-brand" type="button" title="Voltar à Home Executiva" onClick={()=>select('executive_home')}>
+          <img src="/Logotipo_Telefluxo.png" alt="TeleFluxo"/>
+          <span className="exec-sidebar-wordmark"><strong>TELE<span>FLUXO</span></strong><small>GRUPO TELECEL</small></span>
+        </button>
+        <button className="exec-collapse-toggle" type="button"
+          onClick={()=>setSidebarCollapsed(v=>!v)}
+          title={sidebarCollapsed?'Expandir menu':'Ocultar menu'}
+          aria-label={sidebarCollapsed?'Expandir menu lateral':'Recolher menu lateral'}
+          aria-expanded={!sidebarCollapsed}>
+          {sidebarCollapsed?<PanelLeftOpen size={17}/>:<PanelLeftClose size={17}/>}
+        </button>
+      </div>
       <nav aria-label="Operações do Grupo Telecel">
         <p className="exec-sidebar-title">OPERAÇÕES</p>
-        <button className={view==='samsung'?'active':''} onClick={()=>select('samsung')} type="button" aria-label="Abrir operação Samsung">{tile('Samsung')}<ChevronRight size={17}/></button>
-        <button className={view==='tim'?'active':''} onClick={()=>select('tim')} type="button" aria-label="Abrir operação TIM">{tile('TIM')}<ChevronRight size={17}/></button>
-        <button className={view==='motorola'?'active':''} onClick={()=>select('motorola')} type="button" aria-label="Abrir operação Motorola">{tile('Motorola')}<ChevronRight size={17}/></button>
+        {(['Samsung','TIM','Motorola'] as Brand[]).map(brand=><button
+          key={brand} type="button" title={`Abrir ${brand}`}
+          className={`exec-nav-brand${view===brand.toLowerCase()?' active':''}`}
+          onClick={()=>select(brand.toLowerCase() as 'samsung'|'tim'|'motorola')}>
+          <span className={`exec-sidebar-brand-image exec-sidebar-brand-image--${brand.toLowerCase()}`}>
+            <span className="tf-fin-menu-text">{brand}</span>
+          </span>
+          <span className="exec-nav-brand-fallback">{brand}</span>
+          <ChevronRight className="exec-nav-chevron" size={15}/>
+        </button>)}
+        {financeAllowed&&<>
+          <div className="exec-menu-divider"/>
+          <p className="exec-sidebar-title">DIRETORIA</p>
+          <button type="button" title="Contas a Pagar"
+            className={`exec-nav-finance${view==='financeiro_diretoria'?' active':''}`}
+            onClick={()=>select('financeiro_diretoria')}>
+            <Landmark size={17}/>
+            <span className="exec-nav-title">Contas a Pagar</span>
+            <ChevronRight className="exec-nav-chevron" size={15}/>
+          </button>
+        </>}
       </nav>
-      <div className="exec-sidebar-bottom"><div><span>{String(currentUser?.name||'Presidência')}</span><small>Visão da Presidência</small></div><button onClick={onLogout} type="button" title="Sair"><LogOut size={17}/></button></div>
+      <div className="exec-sidebar-bottom">
+        <span className="exec-user-avatar" aria-hidden="true">{String(currentUser?.name||'R').slice(0,1).toUpperCase()}</span>
+        <div className="exec-user-info"><span>{String(currentUser?.name||'Presidência')}</span><small>Visão da Presidência</small></div>
+        <button onClick={onLogout} type="button" title="Sair"><LogOut size={17}/></button>
+      </div>
     </aside>
     {mobileOpen&&<button className="exec-sidebar-backdrop" aria-label="Fechar menu" onClick={()=>setMobileOpen(false)}/>}
     <section className="exec-body">
@@ -201,9 +239,10 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
         <div className="exec-topright"><Crown size={15}/> Visão executiva</div>
       </div>
       {view==='motorola'?<MotorolaWorkspace currentUser={currentUser} readonly onBack={()=>select('executive_home')}/>
+      :view==='financeiro_diretoria'?<ContasAPagarDiretoria/>
       :<main className="exec-content">
         <header className="exec-header">
-          <div><span className="exec-eyebrow">⌁ TELEFLUXO INTELLIGENCE</span><h1>Olá, {firstName}. 👋</h1>
+          <div><span className="exec-eyebrow">GRUPO TELECEL · DIRETORIA</span><h1>Olá, {firstName}.</h1>
             <p>Grupo Telecel · Desempenho consolidado das operações</p></div>
           <button className="exec-refresh" type="button" onClick={()=>setVersion(v=>v+1)}><RefreshCw size={15}/> Atualizar</button>
         </header>
@@ -230,9 +269,9 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
             <b className={selected.full?'exec-complete':'exec-partial'}>{selected.full?'Consolidado completo':'Dados parciais'}</b></div>
           <div className="exec-operations">
             {activeOps.map(item=><button type="button" onClick={()=>select(item.brand==='Samsung'?'samsung':item.brand==='TIM'?'tim':'motorola')} className="exec-operation" aria-label={`Abrir operação ${item.brand}`} key={item.brand}>
-              <div className="exec-operation-top">{tile(item.brand)}{item.brand==='Motorola'&&<small>Manual</small>}</div>
+              <div className="exec-operation-top"><span className="executive-brand-name">{item.brand}</span>{item.brand==='Motorola'&&<small>Manual</small>}</div>
               <strong>{money(item.revenue)}</strong>
-              <p>{item.complete?(item.percent===null?'Sem participação calculável':`${pct(item.percent)} do total informado`):item.note||'Pendente de dados'}</p>
+              <p>{item.complete?(item.percent===null?'Sem participação calculável':`${pct(item.percent)} do total informado`):item.revenue===null?'Aguardando dados':item.note||'Dados parciais'}</p>
               {item.brand==='Motorola'&&<small className="exec-moto-annual">Ano Motorola (manual): {money(motorolaAnnual?.revenue??null)}{motorolaAnnual&&!motorolaAnnual.complete?' · parcial':''}</small>}
               <div className="exec-track"><span style={{width:`${item.percent||0}%`,backgroundColor:colors[item.brand]}}/></div>
             </button>)}
@@ -251,7 +290,7 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
             </div>:<p className="exec-no-data">Nenhum valor consolidado disponível.</p>}
           </section>
         </div>
-        {warnings.length>0&&<section className="exec-alerts" aria-label="Pendências de informação"><strong>Fontes que precisam de atenção</strong>{warnings.slice(0,4).map((warning,i)=><p key={i}>{warning}</p>)}</section>}
+        {warnings.length>0&&<details className="exec-alerts"><summary>Fontes que precisam de atenção ({warnings.length})</summary>{warnings.slice(0,4).map((warning,i)=><p key={i}>{warning}</p>)}</details>}
       </main>}
     </section>
   </div>;

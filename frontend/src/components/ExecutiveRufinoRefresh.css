@@ -1,0 +1,194 @@
+
+/* TeleFluxo · Refinamento do menu da Presidência.
+ * Arquivo novo e isolado. Importar depois do ExecutiveHomeShell.css.
+ * Não altera estilos dos módulos Samsung, TIM e Motorola. */
+.exec-shell--rufino {
+  --exec-ink:#101e40; --exec-blue:#1a41b4; --exec-orange:#f17832;
+  background:#f3f5fc;
+}
+.exec-shell--rufino .exec-sidebar{
+  width:246px; min-width:246px; flex:none;
+  background:linear-gradient(165deg,#0b1735 0%,#0d1b3d 58%,#0a142f 100%);
+  border-right:1px solid #26375c;
+  transition:width .2s ease,min-width .2s ease;
+  position:relative;
+  overflow:hidden;
+}
+.exec-shell--rufino .exec-sidebar::after{
+  content:"";position:absolute;pointer-events:none;width:320px;height:320px;
+  background:radial-gradient(circle at 50% 50%,#2449a533,transparent 70%);
+  bottom:3%;left:-90px;z-index:0;
+}
+.exec-shell--rufino .exec-sidebar>*{position:relative;z-index:1}
+.exec-shell--rufino .exec-sidebar-head{
+  display:flex;align-items:center;gap:7px;padding:14px 12px 13px;
+  min-height:77px;border-bottom:1px solid #26375670;
+}
+.exec-shell--rufino .exec-sidebar-brand{
+  display:flex;min-width:0;flex:1;align-items:center;gap:9px;
+  cursor:pointer;padding:3px 0;border:0;background:transparent;color:inherit;text-align:left;
+}
+.exec-shell--rufino .exec-sidebar-brand img{
+  width:39px;height:39px;flex:0 0 39px;background:#fff;border-radius:11px;padding:2px;
+}
+.exec-shell--rufino .exec-sidebar-wordmark{min-width:0}
+.exec-shell--rufino .exec-sidebar-wordmark strong{
+  white-space:nowrap;font-size:15px;font-weight:900;letter-spacing:-.5px;
+}
+.exec-shell--rufino .exec-sidebar-wordmark small{
+  display:block;white-space:nowrap;letter-spacing:1.5px;font-size:8px;margin-top:4px;color:#b4c6e9;
+}
+.exec-shell--rufino .exec-collapse-toggle{
+  display:grid;place-items:center;flex:0 0 30px;width:30px;height:33px;border-radius:9px;
+  background:#1b2b50;color:#c6d7f6;border:1px solid #35476b;cursor:pointer;
+}
+.exec-shell--rufino .exec-collapse-toggle:hover{background:#263d6f}
+.exec-shell--rufino .exec-sidebar nav{
+  padding:24px 12px 16px;display:flex;flex-direction:column;align-items:stretch;gap:7px;
+}
+.exec-shell--rufino .exec-sidebar-title{
+  font-size:9px;margin:0 0 9px 8px;color:#a4b7d7;letter-spacing:1.5px;
+}
+.exec-shell--rufino .exec-menu-divider{
+  height:1px;background:#34456780;margin:16px 5px 15px;
+}
+.exec-shell--rufino .exec-sidebar nav button{
+  min-height:54px;padding:7px 10px;border-radius:12px;
+  background:#17274799;border:1px solid #3d578280;color:#f5f8ff;
+  font-size:12px;font-weight:750;box-shadow:none;transition:background .15s,border-color .15s;
+}
+.exec-shell--rufino .exec-sidebar nav button:hover{background:#213762c9;border-color:#6586c4}
+.exec-shell--rufino .exec-sidebar nav button.active{
+  background:#223a75; border-color:#ef8a4b;
+  box-shadow:inset 0 0 0 1px #d8874638;
+}
+/* Padronização das logos no menu da Presidência */
+
+.exec-shell--rufino .exec-sidebar-brand-image {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 145px;
+  max-width: 145px;
+  height: 40px;
+  overflow: hidden;
+  background: transparent;
+  border: none;
+}
+
+.exec-shell--rufino .exec-sidebar-brand-image img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 135px;
+  max-height: 36px;
+  object-fit: contain;
+  object-position: left center;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+}
+
+/* Ajustes proporcionais por marca */
+
+.exec-shell--rufino .exec-sidebar-brand-image--samsung img {
+  max-height: 36px;
+}
+
+.exec-shell--rufino .exec-sidebar-brand-image--tim img {
+  max-height: 35px;
+}
+
+.exec-shell--rufino .exec-sidebar-brand-image--motorola img {
+  max-height: 33px;
+}
+.exec-shell--rufino .exec-nav-brand-fallback{display:none}
+.exec-shell--rufino .exec-sidebar nav button>.exec-nav-chevron{margin-left:auto;color:#b2c9ee}
+.exec-shell--rufino .exec-nav-finance{
+  display:flex;gap:11px;min-height:49px!important;padding:12px!important;
+}
+.exec-shell--rufino .exec-nav-title{font-size:12px}
+.exec-shell--rufino .exec-sidebar-bottom{
+  margin-top:auto;display:flex;align-items:center;gap:9px;
+  border-top:1px solid #384d745e;padding:13px 12px;
+}
+.exec-shell--rufino .exec-user-avatar{
+  display:grid!important;place-items:center;flex:0 0 32px;width:32px;height:32px;
+  border-radius:50%;background:#20345d;font-weight:850;color:#e7f0ff;font-size:14px;
+}
+.exec-shell--rufino .exec-sidebar-bottom .exec-user-info{min-width:0;flex:1}
+.exec-shell--rufino .exec-sidebar-bottom .exec-user-info span{font-size:12px;font-weight:800}
+.exec-shell--rufino .exec-sidebar-bottom .exec-user-info small{font-size:9px}
+.exec-shell--rufino .exec-sidebar-bottom>button{
+  width:33px;height:33px;flex:none;display:grid;place-items:center;padding:0;background:#243b61;
+}
+.exec-shell--rufino .exec-topbar{min-height:55px}
+.exec-shell--collapsed .exec-sidebar{width:74px;min-width:74px}
+.exec-shell--collapsed .exec-sidebar-head{flex-direction:column;gap:8px;padding:12px 6px}
+.exec-shell--collapsed .exec-sidebar-brand{flex:none;padding:0}
+.exec-shell--collapsed .exec-sidebar-brand img{width:38px;height:38px}
+.exec-shell--collapsed .exec-sidebar-wordmark,
+.exec-shell--collapsed .exec-sidebar-title,
+.exec-shell--collapsed .exec-menu-divider,
+.exec-shell--collapsed .exec-nav-title,
+.exec-shell--collapsed .exec-nav-chevron,
+.exec-shell--collapsed .exec-nav-brand-fallback,
+.exec-shell--collapsed .exec-sidebar-bottom .exec-user-info{display:none!important}
+.exec-shell--collapsed .exec-sidebar nav{padding:20px 7px;gap:10px}
+.exec-shell--collapsed .exec-sidebar nav button{justify-content:center;padding:7px 4px}
+.exec-shell--collapsed .exec-sidebar-brand-image{
+  width:49px;max-width:49px;justify-content:center;height:36px;
+}
+.exec-shell--collapsed .exec-sidebar-brand-image img{max-width:46px;max-height:28px}
+.exec-shell--collapsed .exec-sidebar-bottom{flex-wrap:wrap;justify-content:center;gap:7px;padding:10px 4px}
+.exec-shell--collapsed .exec-user-avatar{flex:0 0 32px}
+.exec-shell--collapsed .exec-sidebar-bottom>button{width:32px}
+.exec-shell--collapsed .exec-nav-finance{min-height:43px!important;padding:5px!important}
+@media(max-width:830px){
+  .exec-shell--rufino .exec-sidebar{position:fixed;inset:0 auto 0 0;width:240px;min-width:240px;transform:translateX(-100%)}
+  .exec-shell--rufino .exec-sidebar.show{transform:translateX(0)}
+  .exec-shell--collapsed .exec-sidebar-wordmark,
+  .exec-shell--collapsed .exec-sidebar-title,
+  .exec-shell--collapsed .exec-menu-divider,
+  .exec-shell--collapsed .exec-nav-title,
+  .exec-shell--collapsed .exec-nav-chevron,
+  .exec-shell--collapsed .exec-sidebar-bottom .exec-user-info{display:revert!important}
+  .exec-shell--collapsed .exec-sidebar-head{flex-direction:row;padding:14px 12px}
+  .exec-shell--collapsed .exec-sidebar nav{padding:24px 12px}
+  .exec-shell--collapsed .exec-sidebar nav button{justify-content:flex-start;padding:7px 10px}
+  .exec-shell--collapsed .exec-sidebar-brand-image{width:100%;max-width:152px;justify-content:flex-start}
+  .exec-shell--collapsed .exec-sidebar-bottom{flex-wrap:nowrap;justify-content:flex-start;padding:13px 12px}
+}
+
+/* AJUSTE MANUAL DAS LOGOS — RUFINO */
+
+.exec-shell--rufino .exec-sidebar-brand-image {
+  width: 155px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  overflow: visible;
+}
+
+.exec-shell--rufino .exec-sidebar-brand-image img {
+  width: auto;
+  max-width: 150px;
+  max-height: 45px;
+  object-fit: contain;
+  object-position: left center;
+}
+
+/* SAMSUNG */
+.exec-shell--rufino .exec-sidebar-brand-image--samsung img {
+  height: 50px;
+}
+
+/* TIM */
+.exec-shell--rufino .exec-sidebar-brand-image--tim img {
+  height: 35px;
+}
+
+/* MOTOROLA */
+.exec-shell--rufino .exec-sidebar-brand-image--motorola img {
+  height: 30px;
+}

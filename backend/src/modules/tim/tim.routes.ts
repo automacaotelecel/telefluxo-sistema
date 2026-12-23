@@ -1,3 +1,4 @@
+import { sellerReport, insuranceSchema, saveInsurance } from './tim.sellers';
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import type { PrismaClient } from '@prisma/client';
@@ -93,7 +94,7 @@ export function createTimRoutes({prisma,dbPath}:Params){
   // Open lazily, so enabling TIM doesn't block Samsung startup if the disk is offline.
   let initialized:Promise<void>|null=null;
   const ensure=()=> {
-    if(!initialized) initialized=(async()=>{fs.mkdirSync(path.dirname(dbPath),{recursive:true});const db=await open({filename:dbPath,driver:sqlite3.Database});try{await db.exec('PRAGMA busy_timeout=30000; PRAGMA journal_mode=WAL;');await db.exec(SCHEMA);await db.exec(BURST_SCHEMA);await db.exec(TIM_ANNUAL_SCHEMA);await db.exec(TIM_ANNUAL_DETAILS_SCHEMA);await db.exec(TIM_USERS_SCHEMA);}finally{await db.close();}})().catch(e=>{initialized=null;throw e;});
+    if(!initialized) initialized=(async()=>{fs.mkdirSync(path.dirname(dbPath),{recursive:true});const db=await open({filename:dbPath,driver:sqlite3.Database});try{await db.exec('PRAGMA busy_timeout=30000; PRAGMA journal_mode=WAL;');await db.exec(SCHEMA);await db.exec(BURST_SCHEMA);await db.exec(TIM_ANNUAL_SCHEMA);await db.exec(TIM_ANNUAL_DETAILS_SCHEMA);await db.exec(TIM_USERS_SCHEMA);await db.exec(insuranceSchema);}finally{await db.close();}})().catch(e=>{initialized=null;throw e;});
     return initialized;
   };
   async function connect(){await ensure();const db=await open({filename:dbPath,driver:sqlite3.Database});await db.exec('PRAGMA busy_timeout=30000;');return db;}
@@ -108,7 +109,8 @@ export function createTimRoutes({prisma,dbPath}:Params){
         const tim=await timUsers.verifyTimUser(token);
         if(!tim)return res.status(401).json({error:'Sessão TIM expirada ou inválida.'});
         if(!tim.scope.network&&!tim.scope.stores.length)return res.status(403).json({error:'Nenhuma filial TIM autorizada para este usuário.'});
-        res.locals.timScope=tim.scope;res.locals.timUserId=`tim:${tim.identity.id}`;
+        if(tim.identity.role==='LOJA_TIM'&&!(req.method==='GET'&&['/metadata','/sellers'].includes(req.path)))return res.status(403).json({error:'Perfil de loja restrito ao painel de vendedores.'});
+        res.locals.storeOnly=tim.identity.role==='LOJA_TIM';res.locals.timScope=tim.scope;res.locals.timUserId=`tim:${tim.identity.id}`;
         res.setHeader('Cache-Control','no-store');return next();
       }
       const id=readMetasToken(token);
@@ -157,6 +159,7 @@ export function createTimRoutes({prisma,dbPath}:Params){
         try{for(const row of data[kind])await stmt.run(...cols.map(c=>row[c]??null));}finally{await stmt.finalize();}
         summary[kind]={received:data[kind].length,partitions:[...groups.keys()],total_records:(await db.get<{n:number}>(`SELECT COUNT(*) AS n FROM ${table(kind)}`))?.n??0};
       }
+      if(payload.rows.insurance!==undefined)summary.insurance=await saveInsurance(db,payload.rows.insurance,payload.allow_regression===true);
       if(burst){
         const byMonth=new Map<string,BurstRow[]>();
         for(const r of burst){const month=r.date.slice(0,7);const list=byMonth.get(month)||[];list.push(r);byMonth.set(month,list);}
@@ -248,6 +251,7 @@ export function createTimRoutes({prisma,dbPath}:Params){
     finally{if(db)await db.close().catch(()=>undefined);}
   });
   router.use(readAuth);
+  router.get('/sellers',sellerReport(connect));
   router.get('/annual/summary',async(req,res)=>{
     const year=Number(q(req,'year')||'2026'), previous=Number(q(req,'previous')||String(year-1));
     if(!Number.isInteger(year)||year<2024||year>2100||!Number.isInteger(previous)||previous<2024||previous>2100||year===previous)return res.status(400).json({error:'Anos inválidos.'});
@@ -357,7 +361,7 @@ export function createTimRoutes({prisma,dbPath}:Params){
   router.get('/metadata',async(_req,res)=>{
     try{
       const scope:Scope=res.locals.timScope;
-      const key=JSON.stringify(['metadata',res.locals.timUserId,scope.network,[...scope.stores].sort()]);
+      const key=JSON.stringify(['metadata',res.locals.timUserId,!!res.locals.storeOnly,scope.network,[...scope.stores].sort()]);
       const result=await timReadCache.load(key,async()=>{
       let db:DB|undefined;
       try{
@@ -365,11 +369,12 @@ export function createTimRoutes({prisma,dbPath}:Params){
       const datasets:Record<string,unknown>={};
       const storeSet=new Set<string>();
       for(const kind of KINDS){
+        if(res.locals.storeOnly&&kind==='stock'){datasets.stock={periods:[],stores:[],options:{}};continue;}
         const t=table(kind);const stores=await db.all<{store:string}[]>(`SELECT DISTINCT store FROM ${t} WHERE ${w.sql} ORDER BY store`,...w.args);
         stores.forEach(r=>storeSet.add(r.store));
         const periods=kind==='stock'?[]:await db.all(`SELECT substr(date,1,7) AS month,MIN(date) AS first,MAX(date) AS last,COUNT(*) AS records FROM ${t} WHERE ${w.sql} GROUP BY month ORDER BY month DESC`,...w.args);
         const options:Record<string,string[]>={};
-        for(const col of (kind==='stock'?['area','category','brand']:kind==='sales'?['area','category','coordinator','seller']:['area','category','status','seller'])){
+        if(!res.locals.storeOnly)for(const col of (kind==='stock'?['area','category','brand']:kind==='sales'?['area','category','coordinator','seller']:['area','category','status','seller'])){
           const rows=await db.all<{name:string}[]>(`SELECT DISTINCT ${col} AS name FROM ${t} WHERE ${w.sql} AND ${col} IS NOT NULL AND ${col}<>'' ORDER BY name`,...w.args);options[col]=rows.map(r=>r.name);
         }
         datasets[kind]={periods,stores:stores.map(r=>r.store),options};

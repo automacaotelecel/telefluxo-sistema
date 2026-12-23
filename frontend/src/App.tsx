@@ -343,6 +343,7 @@ function App() {
     if (!canNavigateProfile(destination)) return;
     if (destination === 'tim' && !canOpenTim(user)) return;
     if (destination === 'motorola' && !isPresidentProfile && !showMotorolaMenu) return;
+    if (destination === 'financeiro_diretoria' && !isPresidentProfile) return;
     setCurrentView(destination);
     setIsMobileMenuOpen(false);
   };
@@ -426,7 +427,7 @@ function App() {
   // Home Executiva e consulta Motorola: menu exclusivo da Presidência.
   // Ao selecionar Samsung, a navegação cai no TeleFluxo Samsung COMPLETO
   // (sidebar, controles e subpáginas), como já ocorre com a TIM.
-  if (isPresidentProfile && (currentView === 'executive_home' || currentView === 'motorola')){
+  if (isPresidentProfile && (currentView === 'executive_home' || currentView === 'motorola' || currentView === 'financeiro_diretoria')){
     return <ExecutiveHomeShell currentUser={user} view={currentView} onNavigate={handleNavigate} onLogout={handleLogout}/>;
   }
   // Motorola independente da TIM; o formulário é exclusivo da visão administrativa.

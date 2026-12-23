@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""TeleFluxo TIM: importa somente API_VENDAS, API_SERVICOS, API_ESTOQUE e API_BURST.
+"""TeleFluxo TIM: importa também SEGUROS quando disponível, além de API_VENDAS, API_SERVICOS, API_ESTOQUE e API_BURST.
 Python 3.10+; biblioteca padrão. Não abre nem altera Excel, não acessa Samsung.
 """
 import argparse
@@ -83,7 +83,7 @@ def date(v, required=True):
 
 def read_xlsm(path):
     """Leitura stream de OOXML, valores salvos (cache de fórmulas).
-    Sem recalcular macros. Só os 4 worksheets solicitados são abertos.
+    Sem recalcular macros. SEGUROS é opcional.
     """
     with zipfile.ZipFile(path) as z:
         wb = ET.fromstring(z.read('xl/workbook.xml'))
@@ -93,11 +93,11 @@ def read_xlsm(path):
         rels = {e.get('Id'):e.get('Target') for e in ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))}
         sheets = {}
         for sh in wb.iter(NS+'sheet'):
-            k = SHEETS.get(heading(sh.get('name')))
+            k = 'insurance' if heading(sh.get('name'))=='SEGUROS' else SHEETS.get(heading(sh.get('name')))
             if k:
                 target = rels[sh.get(REL+'id')]
                 sheets[k] = target.lstrip('/') if target.startswith('/') else str(PurePosixPath('xl')/target)
-        if set(sheets) != set(SHEETS.values()): raise ValueError('São obrigatórias as abas API_VENDAS, API_SERVICOS, API_ESTOQUE e API_BURST.')
+        if set(sheets)-{"insurance"} != set(SHEETS.values()): raise ValueError('São obrigatórias as abas API_VENDAS, API_SERVICOS, API_ESTOQUE e API_BURST.')
         strings = []
         if 'xl/sharedStrings.xml' in z.namelist():
             with z.open('xl/sharedStrings.xml') as f:
@@ -122,7 +122,7 @@ def read_xlsm(path):
                     if not cells: continue
                     if headers is None:
                         headers = {col:heading(value) for col,value in cells.items()}
-                        needed = {'sales':{'ID','FILIAL','DATAPEDIDO','TIPODEPEDIDO','QTDE','VALORTOTAL','LOJALIQUIDA','VALORTOTALLIQUIDO','DESCRICAO2'},'services':{'FILIAL','DATAATIVACAO','DATAVENDA','STATUSATIVACAO','TIPOSERVICO','LIQUIDO','VALORFRANQUIA','COMISSAO'},'stock':{'FILIALESTOQUE','DEPOSITOATUAL','CODIGOPRODUTO','SALDO','VALORVENDA','CUSTOTOTAL','CATEGORIAREAL'},'burst':{'FORNECEDOR','CNPJ','FILIAL','ORDEM','DATACREDITO','VALORCREDITO','LOJA'}}[kind]
+                        needed = {'insurance':{'LOJA','DATA','VENDEDOR','VALORSEGURO','SITUACAO'},'sales':{'VENDEDOR','ID','FILIAL','DATAPEDIDO','TIPODEPEDIDO','QTDE','VALORTOTAL','LOJALIQUIDA','VALORTOTALLIQUIDO','DESCRICAO2'},'services':{'VENDEDOR','MODALIDADE','FILIAL','DATAATIVACAO','DATAVENDA','STATUSATIVACAO','TIPOSERVICO','LIQUIDO','VALORFRANQUIA','COMISSAO'},'stock':{'FILIALESTOQUE','DEPOSITOATUAL','CODIGOPRODUTO','SALDO','VALORVENDA','CUSTOTOTAL','CATEGORIAREAL'},'burst':{'FORNECEDOR','CNPJ','FILIAL','ORDEM','DATACREDITO','VALORCREDITO','LOJA'}}[kind]
                         if kind=='burst' and headers.get('F')!='VALORCREDITO': raise ValueError('API_BURST: a coluna F precisa ser Valor Crédito.')
                         if not needed.issubset(headers.values()): raise ValueError(f'{kind}: colunas obrigatórias ausentes: {sorted(needed-set(headers.values()))}')
                         continue
@@ -141,8 +141,17 @@ def liquid(v):
 
 def load(path):
     data = {k:[] for k in SHEETS.values()}; report = {k:collections.Counter() for k in data}; errors = {k:collections.Counter() for k in data}; absent = {k:collections.Counter() for k in data}; area_map = {}; store_aliases=collections.defaultdict(set); burst_orders=collections.defaultdict(list)
+    insurance=[]
     for kind, row_no, r, errs, missing in read_xlsm(path):
         g=lambda k:r.get(k)
+        if kind=='insurance':
+            if not any(text(g(k)) for k in ('DATA','VALORSEGURO','VENDEDOR','LOJA')): continue
+            if set(errs+missing)&{'DATA','VALORSEGURO','VENDEDOR','LOJA'}: raise ValueError(f'SEGUROS linha {row_no}: confira os dados.')
+            alias=text(g('LOJA2'))
+            store=store_key(alias if alias and alias!='0' else re.sub(r'^TELECEL\s*-\s*','',norm(g('LOJA'))))
+            if store=='SEM FILIAL':raise ValueError(f'SEGUROS linha {row_no}: loja ausente')
+            insurance.append(dict(source_row=row_no,date=date(g('DATA')),store=store,seller=norm(text(g('VENDEDOR'))) or 'SEM VENDEDOR',status=norm(text(g('SITUACAO'))) or 'SEM STATUS',plan=text(g('PLANO')) or 'SEM PLANO',amount=g('VALORSEGURO')))
+            continue
         if kind=='burst':
             if not any(text(g(k)) for k in ('ORDEM','DATACREDITO','VALORCREDITO','FILIAL')): continue
             try:
@@ -227,6 +236,16 @@ def load(path):
         must={'sales':{'DESCRICAO2','LOJALIQUIDA','VALORTOTALLIQUIDO'},'services':{'TIPOSERVICO','LIQUIDO'},'stock':{'CATEGORIAREAL'},'burst':{'DATACREDITO','VALORCREDITO'}}[k]
         if any(absent[k][c] for c in must): raise ValueError(f'{k}: fórmula crítica sem valor salvo. Atualize/recalcule o Excel, salve e execute novamente.')
     quality={k:{**dict(report[k]),'erros_excel':dict(errors[k]),'formulas_sem_cache':dict(absent[k])} for k in data}
+    # Não atribuir históricos antigos à competência atual.
+    active_months=set(months(data['sales'])+months(data['services']))
+    data['insurance']=[r for r in insurance if r['date'][:7] in active_months]
+    for r in data['insurance']:
+        r['amount']=num(r['amount'],True)
+        choices=store_aliases.get(r['store'],set())
+        if len(choices)==1:r['store']=next(iter(choices))
+        if r['store'] not in area_map and not any(s['store']==r['store'] for s in data['services']):
+            raise ValueError(f"SEGUROS linha {r['source_row']}: confira o vínculo da loja {r['store']}")
+    quality['insurance']={'registros':len(data['insurance']),'fora_do_periodo':len(insurance)-len(data['insurance']),'valor':total(data['insurance'],'amount')}
     return data, quality
 
 
@@ -297,7 +316,7 @@ def main():
     mode.add_argument('--conferir',dest='enviar',action='store_false',help='somente valida, sem enviar')
     parser.set_defaults(enviar=True)
     parser.add_argument('--url',default=os.getenv('TIM_BACKEND_URL',URL_DEFAULT))
-    parser.add_argument('--preservar-estoque',action='store_true',help='importa somente as partes históricas de vendas/serviços; mantém estoque remoto atual')
+    parser.add_argument('--preservar-estoque',action='store_true',help='importa também SEGUROS quando disponível, além de as partes históricas de vendas/serviços; mantém estoque remoto atual')
     parser.add_argument('--permitir-regressao',action='store_true',help='permite substituir mês por uma cobertura de datas menor; use apenas para correções homologadas')
     parser.add_argument('--db-local',default=str(HERE/'database'/'tim_vendas_local.db'))
     parser.add_argument('--auditoria',default=str(HERE/'tim_auditoria.json'))
