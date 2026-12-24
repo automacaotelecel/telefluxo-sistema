@@ -18,10 +18,9 @@ const dateBr = (day: string) => day ? `${day.slice(8, 10)}/${day.slice(5, 7)}/${
 function OperationCard({ name, operation }: { name: string; operation: Operation }) {
   return <section className="tf-daily-operation">
     <div className="tf-daily-ophead"><div><span className="tf-daily-kicker">OPERAÇÃO</span><h3>{name}</h3></div><span className="tf-daily-opbadge">{operation.available ? 'Com dados' : 'Sem dados'}</span></div>
-    <div className="tf-daily-mainvalue"><small>{name === 'TIM' ? 'Vendas + Boost' : 'Faturamento do dia'}</small><strong>{name === 'TIM' && operation.boostLoaded === false ? 'Boost pendente' : brl(operation.revenue)}</strong></div>
+    <div className="tf-daily-mainvalue"><small>Faturamento do dia</small><strong>{brl(operation.revenue)}</strong></div>
     <div className="tf-daily-highlight"><Trophy size={17}/><span>Loja destaque</span><b>{operation.topStore?.store || '—'}</b></div>
-    {operation.topStore && <p className="tf-daily-highlight-total">{brl(operation.topStore.revenue)} {name === 'TIM' ? 'em vendas + Boost na loja destaque' : 'em vendas na loja destaque'}</p>}
-    {name === 'TIM' && <div className="tf-daily-boost"><span>Vendas: <strong>{brl(operation.salesRevenue)}</strong></span><span>Boost: <strong>{operation.boostLoaded === false ? 'Pendente' : brl(operation.boost)}</strong></span></div>}
+    {operation.topStore && <p className="tf-daily-highlight-total">{brl(operation.topStore.revenue)} em vendas na loja destaque</p>}
     <div className="tf-daily-ranking-title">Ranking de lojas <small>{operation.stores.length} filiais</small></div>
     <div className="tf-daily-table-wrap"><table className="tf-daily-table"><thead><tr><th>Pos.</th><th>Loja</th><th>Faturamento</th></tr></thead><tbody>
       {operation.stores.length ? operation.stores.map((store, i) => <tr key={store.store}><td>{i + 1}º</td><td>{store.store}</td><td>{brl(store.revenue)}</td></tr>)
@@ -61,7 +60,7 @@ export default function DailyClosePanel({ date, load, onClose }: {
           {data.samsung && <OperationCard name="Samsung" operation={data.samsung}/>}
           {data.tim && <OperationCard name="TIM" operation={data.tim}/>}
         </div>
-        {data.samsung && data.tim && data.samsung.revenue !== null && data.tim.revenue !== null && <div className="tf-daily-combined"><span>Total do dia</span><strong>{data.tim.boostLoaded === false ? 'Aguardando Boost TIM' : brl(data.samsung.revenue + data.tim.revenue)}</strong></div>}
+        {data.samsung && data.tim && data.samsung.revenue !== null && data.tim.revenue !== null && <div className="tf-daily-combined"><span>Total do dia</span><strong>{brl(data.samsung.revenue + data.tim.revenue)}</strong></div>}
         
       </>}
     </section>

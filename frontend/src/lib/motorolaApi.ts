@@ -39,3 +39,6 @@ export function brasilToday(){
 }
 export const formatMoney=(amount:number|null|undefined)=>amount==null?'Pendente':amount.toLocaleString('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:2});
 export const formatCompact=(amount:number|null|undefined)=>amount==null?'—':amount.toLocaleString('pt-BR',{style:'currency',currency:'BRL',notation:'compact',maximumFractionDigits:2});
+
+export type MonthlySale={month:string;amount:number;asOf:string};
+export const getMonths=(year:string)=>motorolaFetch<{rows:MonthlySale[]}>('months?year='+encodeURIComponent(year));

@@ -252,17 +252,47 @@ export function createTimRoutes({prisma,dbPath}:Params){
   });
   router.use(readAuth);
   router.get('/sellers',sellerReport(connect));
+  // Resumo compacto por data de ativação. O escopo é o mesmo de /report.
+  router.get('/services/summary',async(req,res)=>{
+    const to=q(req,'to');
+    if(!validDate(to))return res.status(400).json({error:'Data de referência inválida.'});
+    const scope:Scope=res.locals.timScope,w=scopeWhere(scope);
+    const key=JSON.stringify(['services-year',res.locals.timUserId,scope.network,[...scope.stores].sort(),to]);
+    try {
+      const report=await timReadCache.load(key,async()=>{
+        const db=await connect();
+        try {
+          const rows=await db.all(`
+            SELECT substr(date,1,7) AS month,store,area,category,
+              MAX(date) AS last,COUNT(*) AS records,
+              SUM(plan_value) AS plan_value,COUNT(plan_value) AS plan_known,
+              SUM(franchise) AS franchise,COUNT(franchise) AS franchise_known,
+              SUM(commission) AS commission,COUNT(commission) AS commission_known,
+              SUM(CASE WHEN status='LIBERADO PARA PAGAMENTO' THEN 1 ELSE 0 END) AS released,
+              SUM(CASE WHEN status='PENDENTE DE DOCUMENTACAO' THEN 1 ELSE 0 END) AS pending_docs
+            FROM tim_services WHERE date BETWEEN ? AND ? AND ${w.sql}
+            GROUP BY substr(date,1,7),store,area,category ORDER BY month,store,category`,
+            to.slice(0,4)+'-01-01',to,...w.args);
+          return {to,rows};
+        } finally {await db.close();}
+      });
+      return res.json(report);
+    } catch(err){
+      console.error('[TIM] services/summary',errorMessage(err));
+      return res.status(500).json({error:'Não foi possível consultar os serviços TIM.'});
+    }
+  });
   router.get('/annual/summary',async(req,res)=>{
     const year=Number(q(req,'year')||'2026'), previous=Number(q(req,'previous')||String(year-1));
     if(!Number.isInteger(year)||year<2024||year>2100||!Number.isInteger(previous)||previous<2024||previous>2100||year===previous)return res.status(400).json({error:'Anos inválidos.'});
     const scope:Scope=res.locals.timScope;
-    const key=JSON.stringify(['tim-annual',res.locals.timUserId,scope.network,[...scope.stores].sort(),year,previous]);
+    const key=JSON.stringify(['tim-annual',q(req,'salesOnly'),res.locals.timUserId,scope.network,[...scope.stores].sort(),year,previous]);
     try{
       const result=await timReadCache.load(key,async()=>{
         let db:DB|undefined;
         try{
           db=await connect();await db.exec('BEGIN');
-          const [current,prior]=await Promise.all([readAnnualYear(db as any,scope,year),readAnnualYear(db as any,scope,previous)]);
+          const [current,prior]=await Promise.all([readAnnualYear(db as any,scope,year,q(req,'salesOnly')==='1'),readAnnualYear(db as any,scope,previous,q(req,'salesOnly')==='1')]);
           await db.exec('COMMIT');
           return {current,previous:prior};
         }finally{if(db)await db.close().catch(()=>undefined);}
@@ -399,10 +429,10 @@ export function createTimRoutes({prisma,dbPath}:Params){
     if(kind==='stock'&&q(req,'include_chip')==='false'){where.push(CHIP_EXCLUDE_SQL);}
     if(kind==='stock'){const stockAge=q(req,'stock_age');const ageClause=stockAgeClause(stockAge);if(ageClause)where.push(ageClause);}
     const search=q(req,'search');if(search){const cols=kind==='sales'?['store','seller','product','model','product_code','order_id']:kind==='services'?['store','seller','plan','modality']:['store','product','model','product_code','deposit'];where.push(`(${cols.map(c=>`instr(upper(COALESCE(${c},'')),upper(?))>0`).join(' OR ')})`);args.push(...cols.map(()=>search));}
-    const clause=where.join(' AND '), t=table(kind), metric=METRICS[kind], primary=PRIMARY[kind];
+    const clause=where.join(' AND '), t=table(kind), metric=METRICS[kind]+(kind==='services'?', SUM(plan_value) AS plan_value, COUNT(plan_value) AS plan_known':''), primary=PRIMARY[kind];
     try{
       const cacheable=!q(req,'revision')&&q(req,'detailsOnly')!=='true';
-      const cacheKey=cacheable?JSON.stringify(['report',res.locals.timUserId,scope.network,[...scope.stores].sort(),kind,clause,args,q(req,'page'),q(req,'size'),q(req,'summaryOnly'),q(req,'smart_all')]):null;
+      const cacheKey=cacheable?JSON.stringify(['report',q(req,'salesOnly'),res.locals.timUserId,scope.network,[...scope.stores].sort(),kind,clause,args,q(req,'page'),q(req,'size'),q(req,'summaryOnly'),q(req,'smart_all')]):null;
       const result=await timReadCache.load(cacheKey,async()=>{
       let db:DB|undefined;
       try{
@@ -438,7 +468,7 @@ export function createTimRoutes({prisma,dbPath}:Params){
       // Actual scoped coverage, independent of category/filial filters; absent month is not zero.
       const periods=kind==='stock'?[]:await db.all(`SELECT substr(date,1,7) AS month,MIN(date) AS first,MAX(date) AS last,COUNT(*) AS records FROM ${t} WHERE ${w.sql} GROUP BY month ORDER BY month`,...w.args);
       let burstStatus:'loaded'|'partial'|'missing'|'unsupported'|undefined;
-      if(kind==='sales'&&summary){
+      if(kind==='sales'&&summary&&q(req,'salesOnly')!=='1'){
         // Store-level credits cannot be allocated to seller, product or text searches.
         if(q(req,'seller')||q(req,'category')||search){burstStatus='unsupported';summary.burst_total=null;summary.revenue_plus_burst=null;}
         else{

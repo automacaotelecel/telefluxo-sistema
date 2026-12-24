@@ -12,6 +12,7 @@ export async function timGet<T>(route:string, signal?:AbortSignal):Promise<T>{
   const timStandalone=/^\/tim(?:\/|\.html|$)/.test(window.location.pathname);
   const token=timStandalone?sessionStorage.getItem('tim_portal_token'):sessionStorage.getItem('telefluxo_metas_token');
   if(!token)throw new Error(timStandalone?'Sessão TIM indisponível. Entre novamente no acesso TIM.':'Sessão segura indisponível. Saia e entre novamente. O servidor precisa de METAS_SESSION_SECRET configurado.');
+  if(route.startsWith('annual/summary?')||route.startsWith('report?'))route+='&salesOnly=1';
   const r=await fetch(`${API}/api/tim/${route}`,{headers:{Authorization:`Bearer ${token}`},cache:'no-store',signal});
   const data=await r.json().catch(()=>null);
   if(!r.ok)throw new Error(data?.error || `Falha na API TIM (HTTP ${r.status}).`);
@@ -52,16 +53,20 @@ export async function exportRows(kind:Kind, query:string, context='Relatório fi
   const parameters=new URLSearchParams(query), filters=Object.fromEntries([...parameters.entries()].filter(([key])=>!['page','size','kind','detailsOnly'].includes(key)));
   // A aba contém todos os registros da consulta, não apenas os 40 da página visível.
   const summarize=(key:'store'|'category')=>{
-    const byName=new Map<string,{name:string;records:number;quantity:number;revenue:number;commission:number;cost_total:number;sale_value:number}>();
-    for(const row of rows){const name=String(row[key]||'NÃO INFORMADO');const item=byName.get(name)||{name,records:0,quantity:0,revenue:0,commission:0,cost_total:0,sale_value:0};
+    const byName=new Map<string,{name:string;records:number;quantity:number;revenue:number;plan_value:number|null;franchise:number|null;commission:number|null;cost_total:number;sale_value:number}>();
+    for(const row of rows){const name=String(row[key]||'NÃO INFORMADO');const item=byName.get(name)||{name,records:0,quantity:0,revenue:0,plan_value:null,franchise:null,commission:null,cost_total:0,sale_value:0};
       item.records++;
-      for(const field of ['quantity','revenue','commission','cost_total','sale_value'] as const){const value=row[field];if(typeof value==='number'&&Number.isFinite(value))item[field]+=value;}
+      for(const field of ['quantity','revenue','plan_value','franchise','commission','cost_total','sale_value'] as const){const value=row[field];if(typeof value==='number'&&Number.isFinite(value))item[field]=(item[field]??0)+value;}
       byName.set(name,item);
     }
-    return [...byName.values()].sort((a,b)=>kind==='stock'?b.quantity-a.quantity:b.revenue-a.revenue||a.name.localeCompare(b.name,'pt-BR'));
+    return [...byName.values()].sort((a,b)=>kind==='stock'?b.quantity-a.quantity:kind==='services'?b.records-a.records:b.revenue-a.revenue||a.name.localeCompare(b.name,'pt-BR'));
   };
   const {excelColumn}=await import('./timExcel');
-  const groupedColumns=[excelColumn('name','Filial / categoria'),excelColumn('records','Registros','number'),excelColumn('quantity','Quantidade','number'),excelColumn('revenue','Faturamento','money'),excelColumn('commission','Comissão','money'),excelColumn('cost_total','Custo total','money'),excelColumn('sale_value','Valor potencial','money')].filter(c=>kind==='sales'? !['commission','cost_total','sale_value'].includes(c.key):kind==='services'? !['quantity','revenue','cost_total','sale_value'].includes(c.key):!['revenue','commission'].includes(c.key));
+  const groupedColumns=[excelColumn('name','Filial / categoria'),excelColumn('records','Registros','number'),excelColumn('quantity','Quantidade','number'),excelColumn('revenue','Faturamento','money'),...(kind==='services'?[excelColumn('plan_value','Valor dos planos','money'),excelColumn('franchise','Franquia','money')]:[]),excelColumn('commission','Comissão','money'),excelColumn('cost_total','Custo total','money'),excelColumn('sale_value','Valor potencial','money')].filter(c=>kind==='sales'? !['commission','cost_total','sale_value'].includes(c.key):kind==='services'? !['quantity','revenue','cost_total','sale_value'].includes(c.key):!['revenue','commission'].includes(c.key));
+  if(firstSummary&&kind==='sales'){
+    delete firstSummary.burst_total;
+    delete firstSummary.revenue_plus_burst;
+  }
   const indicators=firstSummary?[{...firstSummary,kind,records:total}]:[];
   downloadTimExcel({filename:`TIM_${kind}_${new Date().toISOString().slice(0,10)}`,title:`TELECEL | TIM — ${context}`,
     filters:{...filters,registros:rows.length,revisao:revision.slice(0,12)},

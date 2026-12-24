@@ -69,7 +69,7 @@ export type AnnualYear = {
 };
 const asNum=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?v:Number(v)||0;
 
-export async function readAnnualYear(db:AnnualDB,scope:Scope,year:number):Promise<AnnualYear>{
+export async function readAnnualYear(db:AnnualDB,scope:Scope,year:number,salesOnly=false):Promise<AnnualYear>{
   const from=`${year}-01`,to=`${year}-12`,sw=scopeWhere(scope);
   const historyMonths=await db.all(`SELECT month FROM tim_annual_months WHERE month>=? AND month<=? ORDER BY month`,from,to);
   const closed=new Set(historyMonths.map((r:any)=>String(r.month)));
@@ -87,7 +87,7 @@ export async function readAnnualYear(db:AnnualDB,scope:Scope,year:number):Promis
     consolidated.set(key,current);
   };
   const historical=await db.all(`SELECT month,store,area,region,source,SUM(cents) AS cents FROM tim_annual_summary
-    WHERE month>=? AND month<=? AND ${sw.sql}
+    WHERE month>=? AND month<=? AND ${sw.sql} ${salesOnly?"AND source='sales'":""}
     GROUP BY month,store,area,region,source`,from,to,...sw.args);
   for(const r of historical)append(r.month,r.store,r.area,r.region,r.source,asNum(r.cents));
   // Os meses ainda não fechados vêm EXCLUSIVAMENTE das tabelas operacionais.
@@ -108,7 +108,7 @@ export async function readAnnualYear(db:AnnualDB,scope:Scope,year:number):Promis
     const existing=monthSources.get(r.month);
     if(!existing||existing.last_date<r.last_date)monthSources.set(r.month,{month:r.month,source:'api',last_date:r.last_date});
   }
-  const operationalBurst=await db.all(`SELECT substr(date,1,7) AS month,store,SUM(CAST(ROUND(credit*100) AS INTEGER)) AS cents,MAX(date) AS last_date
+  const operationalBurst=salesOnly?[]:await db.all(`SELECT substr(date,1,7) AS month,store,SUM(CAST(ROUND(credit*100) AS INTEGER)) AS cents,MAX(date) AS last_date
      FROM tim_burst WHERE date>=? AND date<=? AND ${sw.sql}
        AND NOT EXISTS(SELECT 1 FROM tim_annual_months hm WHERE hm.month=substr(tim_burst.date,1,7))
      GROUP BY month,store`,`${year}-01-01`,`${year}-12-31`,...sw.args);

@@ -1,3 +1,4 @@
+import {readMetasToken,verifyMetasToken} from '../metas/metas.session';
 /**
  * Motorola — faturamento 100% manual na base PRINCIPAL do TeleFluxo.
  *
@@ -73,6 +74,49 @@ export function createMotorolaRoutes({prisma}:Params){
     editorConfigured:true,
   }));
   // Retorna o último valor manual de cada competência. Não soma snapshots.
+  // Duas séries de fechamentos em uma consulta, sem somar os snapshots diários.
+  router.get('/months',async(req,res)=>{
+    const year=String(req.query.year||'');
+    if(!/^20\d{2}$/.test(year))return res.status(400).json({error:'Ano inválido.'});
+    try{
+      await ensure();
+      const rows=await prisma.$queryRawUnsafe<ManualRow[]>(
+        "SELECT * FROM motorola_manual_revenue WHERE period_type='monthly' AND period_key BETWEEN ? AND ? ORDER BY period_key",
+        (Number(year)-1)+'-01',year+'-12');
+      res.setHeader('Cache-Control','no-store');
+      return res.json({rows:rows.map(r=>({month:r.period_key,amount:value(r.amount_cents),asOf:r.as_of}))});
+    }catch{return res.status(500).json({error:'Falha ao consultar fechamentos.'});}
+  });
+  router.post('/months',async(req,res)=>{
+    try{
+      const token=String(req.headers.authorization||'').replace(/^Bearer\s+/i,'');
+      const id=readMetasToken(token);
+      const user=id?await prisma.user.findUnique({where:{id}}):null;
+      if(!user||verifyMetasToken(token,user.password)!==id||user.email.trim().toLowerCase()!=='admin@telefluxo.com'||
+        !['','ACTIVE','ATIVO','ATIVA'].includes(String(user.status||'').trim().toUpperCase()))
+        return res.status(403).json({error:'Entre com o perfil administrador da Motorola.'});
+      const today=brazilToday(), year=String(req.body?.year||''), rows=req.body?.rows;
+      if(!/^20[2-9]\d$/.test(year)||!Array.isArray(rows)||!rows.length||rows.length>12)
+        return res.status(400).json({error:'Informe os meses do ano selecionado.'});
+      const changes=new Map<string,{amount:number;day:string}>();
+      for(const row of rows){
+        const month=String(row?.month||''),amount=cents(row?.amount);
+        if(amount===null||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||month.slice(0,4)!==year||month>today.slice(0,7)||changes.has(month))
+          return res.status(400).json({error:'Confira os meses e os valores preenchidos.'});
+        const end=new Date(Date.UTC(+year,Number(month.slice(-2)),0)).toISOString().slice(0,10);
+        changes.set(month,{amount,day:end>today?today:end});
+      }
+      await ensure();
+      const stamp=new Date().toISOString();
+      await prisma.$transaction(async tx=>{
+        for(const [month,{amount,day}] of changes)
+          await tx.$executeRawUnsafe(`INSERT INTO motorola_manual_revenue(period_type,period_key,amount_cents,as_of,updated_at)
+            VALUES('monthly',?,?,?,?) ON CONFLICT(period_type,period_key) DO UPDATE SET
+            amount_cents=excluded.amount_cents,as_of=excluded.as_of,updated_at=excluded.updated_at`,month,amount,day,stamp);
+      });
+      return res.json({saved:changes.size});
+    }catch{return res.status(500).json({error:'Não foi possível salvar os fechamentos.'});}
+  });
   router.get('/values',async(req,res)=>{
     const day=String(req.query.day||brazilToday());
     if(!isDate(day)||day>'2099-12-31')return res.status(400).json({error:'Data inválida.'});

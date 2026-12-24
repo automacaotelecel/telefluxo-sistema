@@ -57,3 +57,9 @@
 @media(max-width:1040px){.moto-content{grid-template-columns:1fr}.moto-content-readonly{grid-template-columns:1fr}.moto-summary-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.moto-summary-row{border-bottom:0;border-right:1px solid #eff2f7;padding:14px}.moto-summary-row:last-child{border-right:0}}
 @media(max-width:720px){.moto-header{padding:12px}.moto-header-right{display:none}.moto-main{padding:15px}.moto-summary-grid{grid-template-columns:1fr}.moto-summary-row{border-right:0;border-bottom:1px solid #eff2f7}.moto-panel{padding:17px}.moto-topline h2{font-size:22px}}
 @media(max-width:460px){.moto-brand{min-width:80px;padding:7px}.moto-brand .brand-wordmark{font-size:12px}.moto-heading-copy h1{font-size:16px}.moto-heading-copy p{display:none}}
+.moto-month-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:12px;margin:16px 0}
+.moto-month-grid label{display:grid;gap:6px;padding:14px;border:1px solid #dbe4ef;border-radius:12px;background:#f8fbff;min-width:0}
+.moto-month-grid label b{text-transform:capitalize;color:#132e53}
+.moto-month-grid small{color:#536581;font-size:12px}
+.moto-month-grid input{background:white;border-radius:8px;min-width:0;width:100%;border:1px solid #d1dcec;padding:10px;color:#132e53}
+.moto-month-grid input:disabled{background:#edf1f6}

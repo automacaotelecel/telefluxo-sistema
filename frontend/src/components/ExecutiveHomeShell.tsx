@@ -1,4 +1,5 @@
-import { useEffect,useMemo,useState } from 'react';
+import {cached,invalidateExecutive,useExecutiveRevision} from './executiveCache';
+import { lazy,Suspense,useEffect,useMemo,useState } from 'react';
 import { BarChart3, CalendarDays,ChevronRight,Crown,LogOut,Menu,RefreshCw,Wallet,PanelLeftClose,PanelLeftOpen } from 'lucide-react';
 import MotorolaWorkspace from './MotorolaWorkspace';
 import ContasAPagarDiretoria from './ContasAPagarDiretoria';
@@ -11,6 +12,7 @@ import type {MotorolaSummary} from '../lib/motorolaApi';
 import './ExecutiveHomeShell.css';
 import './ExecutiveRufinoRefresh.css';
 
+const ExecutiveOperations=lazy(()=>import('./ExecutiveOperations'));
 type Props={currentUser:any;view:string;onNavigate:(view:string)=>void;onLogout:()=>void};
 type Interval={start:string;end:string};
 type SamsungHome={
@@ -19,9 +21,9 @@ type SamsungHome={
   salesUpdatedAt?:string;
 };
 type TimResult={
-  summary?:{revenue?:number|null;burst_total?:number|null;revenue_plus_burst?:number|null};
+  summary?:{revenue?:number|null};
   burstStatus?:'loaded'|'missing'|'partial'|'unsupported';
-  groups?:{stores?:Array<{name:string;revenue?:number;burst_total?:number;revenue_plus_burst?:number}>};
+  groups?:{stores?:Array<{name:string;revenue?:number}>};
 };
 type Brand='Samsung'|'TIM'|'Motorola';
 type Snapshot={revenue:number|null;complete:boolean;stores:Array<{name:string;value:number;brand:Brand}>;note?:string;updatedAt?:string|null};
@@ -49,13 +51,13 @@ async function getSamsung(userId:string,range:Interval):Promise<Snapshot&{monthl
 async function getTim(range:Interval):Promise<Snapshot>{
   const params=new URLSearchParams({kind:'sales',from:range.start,to:range.end,page:'1',size:'1'});
   const data=await timGet<TimResult>(`report?${params.toString()}`);
-  const total=data.summary?.revenue_plus_burst;
-  if(typeof total!=='number'||!Number.isFinite(total)||data.burstStatus!=='loaded')
-    return empty('Faturamento TIM com Boost indisponível ou ainda não importado para o período.');
+  const total=data.summary?.revenue;
+  if(typeof total!=='number'||!Number.isFinite(total))
+    return empty('Faturamento TIM indisponível ou ainda não importado para o período.');
   const stores=(data.groups?.stores||[])
-    .filter(row=>Number.isFinite(row.revenue_plus_burst))
-    .map(row=>({name:row.name,value:Number(row.revenue_plus_burst||0),brand:'TIM' as Brand}));
-  return {revenue:total,complete:true,stores,note:'Vendas + Boost'};
+    .filter(row=>Number.isFinite(row.revenue))
+    .map(row=>({name:row.name,value:Number(row.revenue||0),brand:'TIM' as Brand}));
+  return {revenue:total,complete:true,stores,note:'Faturamento'};
 }
 async function getMotorola(range:Interval):Promise<Snapshot>{
   const result:MotorolaSummary=await motorolaSummary(range.start,range.end);
@@ -80,6 +82,7 @@ function parseResult<T>(result:PromiseSettledResult<T>,name:string):T|Error{
 function snapshotOrEmpty(result:Snapshot|Error):Snapshot{return result instanceof Error?empty(result.message):result;}
 
 export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout}:Props){
+  const [operations,setOperations]=useState(false);
   const today=dayIso();
   const currentMonth=monthInterval(today);
   const [mode,setMode]=useState<'today'|'month'|'custom'>('month');
@@ -90,7 +93,7 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
   // Exibição do menu usa o perfil existente. Proteção dos dados continua no backend.
   const financeAllowed=String(currentUser?.department||'').trim().toUpperCase()==='PERFIL_PRESIDENCIA';
   const [sidebarCollapsed,setSidebarCollapsed]=useState(false);
-  const [version,setVersion]=useState(0);
+  const version=useExecutiveRevision();
   const [loading,setLoading]=useState(true);
   const [warnings,setWarnings]=useState<string[]>([]);
   const [todayData,setTodayData]=useState<PeriodGroup|null>(null);
@@ -103,7 +106,7 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
   const selectedRange=useMemo<Interval>(()=>mode==='today'?{start:today,end:today}:mode==='month'?currentMonth:activeCustom,
     [mode,today,currentMonth.start,currentMonth.end,activeCustom.start,activeCustom.end]);
   useEffect(()=>{
-    if(view!=='executive_home')return;
+    if(view!=='executive_home'||operations)return;
     let alive=true;setLoading(true);setWarnings([]);
     const promises=new Map<string,Promise<[Snapshot,Snapshot,Snapshot]>>();
     const fetchRange=(range:Interval)=>{
@@ -121,17 +124,17 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
       }
       return promises.get(key)!;
     };
-    Promise.all([
+    cached(String(currentUser.id),JSON.stringify(["home",today,selectedRange]),()=>Promise.all([
       fetchRange({start:today,end:today}),
       fetchRange(currentMonth),
       fetchRange(selectedRange),
       motorolaSummary(today.slice(0,4)+'-01-01',today).catch(()=>null),
-      // Mesma projeção usada na TIM para "Tendência + Boost".
+      // Mesma projeção usada na TIM para "Tendência".
       // A API anual já consolida histórico e operação atual, sem duplicar meses.
       timGet<AnnualResult>(`annual/summary?year=${today.slice(0,4)}&previous=${Number(today.slice(0,4))-1}`)
-        .then(result=>timAnnualProjection(result.current,'total'))
+        .then(result=>timAnnualProjection(result.current,'revenue'))
         .catch(()=>null),
-    ]).then(([d,m,p,annual,timProjection])=>{
+    ]),([d,m,p,a])=>!!a&&[...d,...m,...p].every(x=>x.revenue!=null)).then(([d,m,p,annual,timProjection])=>{
       if(!alive)return;
       setTodayData({samsung:d[0],tim:d[1],motorola:d[2]});
       setMonthData({samsung:m[0],tim:m[1],motorola:m[2]});
@@ -146,7 +149,7 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
     }).catch(err=>{if(alive)setWarnings([err instanceof Error?err.message:'Falha ao carregar resumo executivo.'])})
     .finally(()=>{if(alive)setLoading(false);});
     return()=>{alive=false};
-  },[view,currentUser?.id,today,currentMonth.start,currentMonth.end,selectedRange.start,selectedRange.end,version]);
+  },[operations,view,currentUser?.id,today,currentMonth.start,currentMonth.end,selectedRange.start,selectedRange.end,version]);
   const applyCustom=()=>{
     if(customFrom>customTo||customTo>today||daysBetween(customFrom,customTo)>366)return;
     setActiveCustom({start:customFrom,end:customTo});setMode('custom');
@@ -165,7 +168,7 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
   const monthProjection=monthly.full&&monthly.total!==null?
     (monthly.total/Number(today.slice(8,10)))*new Date(Number(today.slice(0,4)),Number(today.slice(5,7)),0).getDate():null;
   // Samsung: tendência anual oficial existente no módulo Samsung.
-  // TIM: a mesma função de projeção anual de Vendas + Boost já usada no módulo TIM.
+  // TIM: a mesma função de projeção anual de Faturamento já usada no módulo TIM.
   // Motorola: único cálculo novo, usando o acumulado anual manual até a data informada.
   // Os três resultados se somam somente quando todos estiverem disponíveis.
   const annualStart=`${today.slice(0,4)}-01-01`;
@@ -178,15 +181,15 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
       : null;
   const annualParts=[
     {label:'Samsung',value:samsungAnnualTrend},
-    {label:'TIM + Boost',value:timAnnualTrend},
+    {label:'TIM',value:timAnnualTrend},
     {label:'Motorola',value:motorolaAnnualTrend},
   ];
   const annualReady=annualParts.every(item=>typeof item.value==='number'&&Number.isFinite(item.value));
   const annualProjection=annualReady?Math.round(annualParts.reduce((sum,item)=>sum+(item.value??0),0)*100)/100:null;
   const annualNote=annualReady
-    ? 'Samsung + TIM (Vendas + Boost) + Motorola'
+    ? 'Samsung + TIM + Motorola'
     : `Aguardando: ${annualParts.filter(item=>typeof item.value!=='number'||!Number.isFinite(item.value)).map(item=>item.label).join(', ')}`;
-  const select=(next:'executive_home'|'samsung'|'tim'|'motorola'|'financeiro_diretoria')=>{setMobileOpen(false);onNavigate(next);};
+  const select=(next:'executive_home'|'samsung'|'tim'|'motorola'|'financeiro_diretoria')=>{setMobileOpen(false);setOperations(false);onNavigate(next);};
   return <div className={`exec-shell exec-shell--rufino${sidebarCollapsed?' exec-shell--collapsed':''}`}>
     <aside className={`exec-sidebar${mobileOpen?' show':''}`} aria-label="Menu da Presidência">
       <div className="exec-sidebar-head">
@@ -240,12 +243,14 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
       </div>
       {view==='motorola'?<MotorolaWorkspace currentUser={currentUser} readonly onBack={()=>select('executive_home')}/>
       :view==='financeiro_diretoria'?<ContasAPagarDiretoria/>
+      :operations&&financeAllowed?<Suspense fallback={<main className="exec-content">Carregando operações…</main>}><ExecutiveOperations key={String(currentUser.id)} userId={String(currentUser.id)} today={today} name={firstName} back={()=>setOperations(false)}/></Suspense>
       :<main className="exec-content">
         <header className="exec-header">
           <div><span className="exec-eyebrow">GRUPO TELECEL · DIRETORIA</span><h1>Olá, {firstName}.</h1>
             <p>Grupo Telecel · Desempenho consolidado das operações</p></div>
-          <button className="exec-refresh" type="button" onClick={()=>setVersion(v=>v+1)}><RefreshCw size={15}/> Atualizar</button>
+          <button className="exec-refresh" type="button" onClick={invalidateExecutive}><RefreshCw size={15}/> Atualizar</button>
         </header>
+        {financeAllowed&&<div className="exec-segment" style={{justifySelf:'start'}}><button type="button" className="active" aria-current="page">Visão geral</button><button type="button" onClick={()=>setOperations(true)}><BarChart3 size={16}/> Operações</button></div>}
         <div className="exec-toolbar">
           <div className="exec-segment" aria-label="Período de análise">
             <button type="button" className={mode==='today'?'active':''} onClick={()=>setMode('today')}><CalendarDays size={15}/> Hoje</button>
