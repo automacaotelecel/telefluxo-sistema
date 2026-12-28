@@ -13,7 +13,7 @@ import {
   Clock3,
   Download,
   History,
-  Keyboard,
+  Keyboard, Mail, MessageSquare,
   Laptop,
   Loader2,
   Package,
@@ -90,7 +90,9 @@ type ProductSummary = {
   stockType?: string;
 };
 
-type MissingItem = {
+type Reason = { reason:string; author:string; updated:string };
+type Difference = {itemKey:string; note?:Reason};
+type MissingItem = Difference & {
   id: string;
   imei: string;
   identifier?: string;
@@ -102,7 +104,8 @@ type MissingItem = {
   stockType?: string;
 };
 
-type ScanItem = {
+type ScanItem = Difference & {
+  quantity?:number; requested?:number;
   id: string;
   imei: string;
   identifier?: string;
@@ -130,6 +133,7 @@ type ReadFeedback = {
   createdAt: string;
   auditType?: string;
   stockType?: string | null;
+  source?:string;
   quantityMode?: boolean;
   quantityExpected?: number;
   quantityChecked?: number;
@@ -177,7 +181,7 @@ const AUDIT_TYPE_OPTIONS: AuditTypeOption[] = [
   { key: 'OUTROS', label: 'Outros', singular: 'produto', plural: 'produtos', identifierMode: 'AUTO', identifierLabel: 'Identificador', icon: Package },
 ];
 
-type TabKey = 'conference' | 'pending' | 'history';
+type TabKey = 'conference' | 'pending' | 'history' | 'reasons';
 
 type CameraControls = { stop: () => void };
 
@@ -265,13 +269,13 @@ function resultMeta(result?: ScanItem['result']) {
 
 function csvCell(value: unknown) {
   const text = String(value ?? '').replace(/"/g, '""');
-  return `"${text}"`;
+  return `"${/^\s*[=+@-]/.test(text) ? "\u0027" : ""}${text}"`;
 }
 
 function downloadCsv(session: AuditSession, missingItems: MissingItem[], unexpected: ScanItem[]) {
   const identifierLabel = 'IDENTIFICADOR';
   const lines = [
-    ['TIPO', 'CONFERENCIA', 'LOJA', identifierLabel, 'QTD', 'CODIGO', 'REFERENCIA', 'PRODUTO', 'CATEGORIA', 'TIPO_ESTOQUE', 'LOJA_ENCONTRADA'].map(csvCell).join(';'),
+    ['TIPO', 'CONFERENCIA', 'LOJA', identifierLabel, 'QTD', 'CODIGO', 'REFERENCIA', 'PRODUTO', 'CATEGORIA', 'TIPO_ESTOQUE', 'LOJA_ENCONTRADA','JUSTIFICATIVA','AUTOR','ATUALIZADA'].map(csvCell).join(';'),
     ...missingItems.map((item) => [
       'FALTANTE',
       session.auditLabel || session.auditType,
@@ -283,20 +287,20 @@ function downloadCsv(session: AuditSession, missingItems: MissingItem[], unexpec
       item.description,
       item.auditType || session.auditType,
       item.stockType || 'ESTOQUE',
-      '',
+      '', item.note?.reason, item.note?.author, formatDateTime(item.note?.updated),
     ].map(csvCell).join(';')),
     ...unexpected.map((item) => [
       item.result === 'EXCESS' ? 'EXCEDENTE' : 'FORA_DA_BASE',
       session.auditLabel || session.auditType,
       session.storeName,
       item.identifier || item.imei,
-      1,
+      item.quantity || 1,
       item.productCode || '',
       item.reference || '',
       item.description || '',
       item.auditType || 'OUTROS',
       item.stockType || '',
-      item.foundStore || '',
+      item.foundStore || '', item.note?.reason, item.note?.author, formatDateTime(item.note?.updated),
     ].map(csvCell).join(';')),
   ];
 
@@ -307,6 +311,45 @@ function downloadCsv(session: AuditSession, missingItems: MissingItem[], unexpec
   anchor.download = `telefluxo_conferencia_${session.auditType.toLowerCase()}_${session.storeName.replace(/[^a-z0-9]+/gi, '_').toLowerCase()}_${session.id.slice(0, 8)}.csv`;
   anchor.click();
   URL.revokeObjectURL(url);
+}
+
+function EmailSummary({session, stats, breakdown, justified, total}: {
+  session:AuditSession; stats:AuditStats; breakdown:Record<string, AuditStats>; justified:number; total:number;
+}) {
+  const [message,setMessage] = useState('');
+  const table = useRef<HTMLTableElement>(null);
+  const subject = 'Conferência de estoque • ' + session.storeName + ' • ' + formatDateTime(session.completedAt);
+  const rows = [...Object.entries(breakdown), ['Total', stats] as const].map(([key,v]) =>
+    [AUDIT_TYPE_OPTIONS.find(t=>t.key===key)?.label || key, v.expected, v.checked, v.pending, v.excess, v.unexpected]);
+  const headers = ['Categoria','Previsto','Conferido','Falta','Sobra','Fora da base'];
+  const body = [subject,'Responsável: ' + session.operatorName,'',headers.join(' | '),
+    ...rows.map(r=>r.join(' | ')), '', 'Duplicados: ' + stats.duplicates + ' • Inválidos: ' + stats.invalid,
+    'Justificativas registradas: ' + justified + ' de ' + total].join('\n');
+  const url = 'https://mail.google.com/mail/?view=cm&fs=1&su=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+  async function copy() {
+    try {
+      if (table.current && window.ClipboardItem && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/plain':new Blob([body],{type:'text/plain'}),
+          'text/html':new Blob([table.current.outerHTML],{type:'text/html'})
+        })]);
+      } else await navigator.clipboard.writeText(body);
+      setMessage('Resumo copiado. Cole no corpo do e-mail.');
+    } catch { setMessage('Selecione e copie a tabela ou abra o Gmail com o resumo preenchido.'); }
+  }
+  return <section className="ia-report">
+    <h2>Resultado da conferência · {session.storeName}</h2>
+    <p>Todas as categorias · {formatDateTime(session.completedAt)} · {session.operatorName}</p>
+    <div className="ia-scroll"><table ref={table} style={{borderCollapse:'collapse',font:'13px Arial'}} cellPadding="8">
+      <caption style={{textAlign:'left',padding:8,fontWeight:700}}>{subject}</caption>
+      <thead style={{background:'#17263d',color:'white'}}><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead>
+      <tbody>{rows.map((row,i)=><tr key={i} style={{background:i===rows.length-1?'#ffedd5':i%2?'#f1f5f9':'white'}}>
+        {row.map((v,j)=><td key={j} style={{textAlign:j?'right':'left',border:'1px solid #e2e8f0'}}>{v}</td>)}</tr>)}</tbody>
+    </table></div>
+    <div className="ia-buttons"><a href={url} target="_blank" rel="noopener noreferrer"><Mail size={16}/>Enviar e-mail pelo Gmail</a>
+    <button onClick={copy}>Copiar quadro</button></div>
+    <p role="status">{message || 'O Gmail abre com o resumo em texto. Para incluir as justificativas, anexe o CSV de divergências. Confira o destinatário antes de enviar.'}</p>
+  </section>;
 }
 
 function KpiCard({
@@ -382,7 +425,16 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
   const precisionCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const nativeDetectorRef = useRef<NativeBarcodeDetector | null>(null);
 
+  const [reasonSearch,setReasonSearch] = useState('');
+  const [editing,setEditing] = useState('');
+  const [draft,setDraft] = useState('');
+  const [saving,setSaving] = useState(false);
+  const [limit,setLimit] = useState(30);
+  const [reasonStatus,setReasonStatus] = useState('');
+  const version = useRef(0);
   const applyPayload = useCallback((payload: SessionPayload | null) => {
+    pendingAccessoryCodeRef.current = '';
+    setLastRead(null);
     if (!payload) {
       setSession(null);
       setStats(EMPTY_STATS);
@@ -422,9 +474,11 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
 
   const loadSession = useCallback(async (sessionId: string) => {
     if (!userId) return;
+    const seq = ++version.current;
     const response = await fetch(`${API_URL}/api/inventory-audit/sessions/${encodeURIComponent(sessionId)}?userId=${encodeURIComponent(userId)}`);
     const json = await response.json();
     if (!response.ok || !json.success) throw new Error(json.error || 'Não foi possível carregar a conferência.');
+    if (seq !== version.current) return;
     applyPayload(json as SessionPayload);
     if (json.session?.storeName) setSelectedStore(json.session.storeName);
   }, [API_URL, applyPayload, userId]);
@@ -496,6 +550,7 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
     let alive = true;
     setError('');
     setNotice('');
+    ++version.current; applyPayload(null); setHistory([]); setManualValue(''); setTab('conference');
     stopCamera();
     setCameraOpen(false);
     setLastRead(null);
@@ -544,6 +599,7 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
   // A detecção do tipo de identificador acontece no backend.
   function changeAuditType(nextType: AuditType) {
     // Filtrar não inicia nova conferência, não apaga a leitura e não fecha câmera.
+    if (editing) return;
     setAuditType(nextType);
     setSearchMissing('');
   }
@@ -594,14 +650,15 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
 
     // Enquanto um acessório espera a quantidade, a câmera não troca a leitura
     // automaticamente por outro código. O usuário confirma a quantidade primeiro.
-    if (source === 'CAMERA' && pendingAccessoryCodeRef.current) return;
+    if (pendingAccessoryCodeRef.current && !options?.confirmQuantity) return;
 
     const now = Date.now();
     const last = recentReadsRef.current.get(dedupeKey) || 0;
     const cameraCooldown = 1800;
-    if (source === 'CAMERA' && now - last < cameraCooldown) return;
+    if (!options?.confirmQuantity && source === 'CAMERA' && now - last < cameraCooldown) return;
     recentReadsRef.current.set(dedupeKey, now);
 
+    const seq = version.current;
     scanInFlightRef.current = true;
     setScanning(true);
     setError('');
@@ -622,6 +679,7 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
       });
 
       const json = await response.json();
+      if (seq !== version.current) return;
       if (!response.ok || !json.success) throw new Error(json.error || 'Não foi possível registrar a leitura.');
 
       applyPayload(json as SessionPayload);
@@ -640,18 +698,18 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
     } finally {
       scanInFlightRef.current = false;
       setScanning(false);
-      if (source === 'MANUAL') window.setTimeout(() => manualInputRef.current?.focus(), 50);
+      if (!pendingAccessoryCodeRef.current && source === 'MANUAL') window.setTimeout(() => manualInputRef.current?.focus(), 50);
     }
   }, [API_URL, applyPayload, session, userId]);
 
   const confirmAccessoryQuantity = useCallback(async () => {
     if (!lastRead?.quantityMode || lastRead.auditType !== 'ACESSORIOS') return;
-    const quantity = Math.max(1, Math.trunc(Number(accessoryQuantity || 1)));
+    const quantity = Number(accessoryQuantity);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 9999) return setError('Informe de 1 a 9999 unidades.');
     const raw = String(lastRead.rawValue || lastRead.identifier || lastRead.imei || '').trim();
     if (!raw) return;
 
-    await submitScan(raw, 'MANUAL', { quantity, confirmQuantity: true });
-    pendingAccessoryCodeRef.current = '';
+    await submitScan(raw, lastRead.source==='CAMERA'?'CAMERA':'MANUAL', { quantity, confirmQuantity: true });
   }, [accessoryQuantity, lastRead, submitScan]);
 
   function startPrecisionScanner() {
@@ -813,6 +871,7 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
 
   async function beginAudit(forceNew = false) {
     if (!selectedStore || !userId) return;
+    stopCamera(); setCameraOpen(false);
     if (forceNew && session?.status === 'ACTIVE') {
       const confirmText = session.auditType === 'GERAL'
         ? 'A conferência atual será encerrada como cancelada e uma nova foto do estoque será criada. Continuar?'
@@ -845,11 +904,13 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
 
   async function completeAudit() {
     if (!session || session.status !== 'ACTIVE') return;
-    const text = stats.pending > 0 || stats.unexpected > 0
+    if (scanInFlightRef.current || pendingAccessoryCodeRef.current) return;
+    const text = stats.pending > 0 || stats.unexpected > 0 || stats.excess > 0
       ? `Ainda existem ${stats.pending} item(ns) faltante(s) e ${stats.unexpected + stats.excess} divergência(s). Deseja encerrar mesmo assim?`
-      : 'Conferência 100% concluída. Deseja finalizar e salvar o resultado?';
+      : 'Sem faltas ou sobras. Deseja finalizar e salvar o resultado?';
     if (!window.confirm(text)) return;
 
+    stopCamera(); setCameraOpen(false);
     setCompleting(true);
     setError('');
     try {
@@ -888,6 +949,36 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
     return rows.filter((item) => [item.identifier || item.imei, item.productCode, item.reference, item.description, item.stockType].some((value) => String(value || '').toUpperCase().includes(q)));
   }, [missingItems, searchMissing, auditType, allTypes]);
 
+  useEffect(() => {
+    setEditing(''); setDraft(''); setReasonSearch(''); setReasonStatus(''); setLimit(30);
+    recentReadsRef.current.clear();
+  },[session?.id]);
+  useEffect(() => {
+    if (tab !== 'conference') { stopCamera(); setCameraOpen(false); }
+  },[tab,stopCamera]);
+  const differences = useMemo(()=>[
+    ...unexpectedScans.map(item=>({...item,kind:item.result==='EXCESS'?'Sobra':'Fora da base'})),
+    ...missingItems.map(item=>({...item,kind:'Falta'})),
+  ],[missingItems,unexpectedScans]);
+  const justified = differences.filter(v=>v.note?.reason).length;
+  const shown = differences.filter(v=>(allTypes || v.auditType===auditType) &&
+    [v.description,v.reference,v.productCode,v.identifier,v.kind,v.note?.reason].join(' ').toLowerCase().includes(reasonSearch.trim().toLowerCase()));
+  async function saveReason() {
+    if (!session || saving || !editing) return;
+    setSaving(true); setReasonStatus('');
+    try {
+      const res=await fetch(API_URL+'/api/inventory-audit/sessions/'+encodeURIComponent(session.id)+'/reason',{
+        method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({userId,itemKey:editing,reason:draft})
+      });
+      const json=await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Erro ao salvar.');
+      const update=<T extends Difference,>(v:T):T=>v.itemKey===editing?{...v,note:json.note}:v;
+      setMissingItems(old=>old.map(update)); setUnexpectedScans(old=>old.map(update));
+      setEditing(''); setReasonStatus('Justificativa salva.');
+    } catch(e:any) {setReasonStatus(e.message);}
+    finally {setSaving(false);}
+  }
+  const busy = saving || scanning || completing || starting || !!lastRead?.quantityMode || !!editing;
   if (loading) {
     return (
       <div className="flex-1 overflow-y-auto bg-slate-50 p-6">
@@ -940,7 +1031,7 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
 
           <div className="inventory-audit-store-box">
             <label><Store size={15} /> Loja da conferência</label>
-            <select value={selectedStore} onChange={(event) => setSelectedStore(event.target.value)}>
+            <select disabled={busy} value={selectedStore} onChange={(event) => setSelectedStore(event.target.value)}>
               {stores.length === 0 && <option value="">Nenhuma loja disponível</option>}
               {stores.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
             </select>
@@ -963,7 +1054,7 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
             </p>
           </section>
         ) : !session ? (
-          <section className="inventory-audit-start-card">
+          <><section className="inventory-audit-start-card">
             <div className="inventory-audit-start-icon"><AuditIcon size={34} /></div>
             <div>
               <span>CONFERÊNCIA UNIFICADA • PRONTO PARA COMEÇAR</span>
@@ -977,6 +1068,9 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
               Iniciar conferência
             </button>
           </section>
+          {history.length>0 && <section className="ia-report"><h2>Histórico da loja</h2><div className="ia-buttons">
+            {history.map(h=><button key={h.id} disabled={busy} onClick={()=>void loadSession(h.id).catch(e=>setError(e.message))}>{formatDateTime(h.startedAt)} · {h.status==='COMPLETED'?'Finalizada':h.status==='ACTIVE'?'Em andamento':'Cancelada'}</button>)}
+          </div></section>}</>
         ) : (
           <>
             <section className="inventory-audit-session-strip">
@@ -991,9 +1085,9 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
                 </small>
               </div>
               <div className="inventory-audit-session-actions">
-                <button className="secondary" onClick={() => void beginAudit(true)} disabled={starting}><RefreshCw size={15} /> Nova conferência</button>
+                <button className="secondary" onClick={() => void beginAudit(true)} disabled={busy}><RefreshCw size={15} /> Nova conferência</button>
                 <button className="secondary" onClick={() => downloadCsv(session, missingItems, unexpectedScans)}><Download size={15} /> Baixar divergências</button>
-                {session.status === 'ACTIVE' && <button className="primary" onClick={() => void completeAudit()} disabled={completing}>{completing ? <Loader2 className="animate-spin" size={15} /> : <Check size={15} />} Finalizar</button>}
+                {session.status === 'ACTIVE' && <button className="primary" onClick={() => void completeAudit()} disabled={busy}>{completing ? <Loader2 className="animate-spin" size={15} /> : <Check size={15} />} Finalizar</button>}
               </div>
             </section>
 
@@ -1019,12 +1113,31 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
               </div>
             </section>
 
+            {session.status==='COMPLETED' && <EmailSummary session={session} breakdown={breakdown} stats={stats} total={differences.length} justified={justified}/>}
             <div className="inventory-audit-tabs">
-              <button className={tab === 'conference' ? 'active' : ''} onClick={() => setTab('conference')}><ScanLine size={15} /> Conferência</button>
-              <button className={tab === 'pending' ? 'active' : ''} onClick={() => setTab('pending')}><BarChart3 size={15} /> Pendências <b>{visibleStats.pending}</b></button>
-              <button className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}><History size={15} /> Histórico</button>
+              <button disabled={busy} className={tab === 'conference' ? 'active' : ''} onClick={() => setTab('conference')}><ScanLine size={15} /> Conferência</button>
+              <button disabled={busy} className={tab === 'pending' ? 'active' : ''} onClick={() => setTab('pending')}><BarChart3 size={15} /> Pendências <b>{visibleStats.pending}</b></button>
+              <button disabled={busy} className={tab==='reasons'?'active':''} onClick={()=>setTab('reasons')}><MessageSquare size={15}/>Justificativas <b>{justified}/{differences.length}</b></button>
+              <button disabled={busy} className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}><History size={15} /> Histórico</button>
             </div>
 
+            {tab==='reasons' && <section className="ia-report">
+              <h2>Justificar faltas e sobras</h2>
+              <p>{shown.length} divergência(s) no filtro · {justified} justificadas no total. Cada justificativa vale para as unidades da linha.</p>
+              <input type="search" placeholder="Buscar código, produto, falta ou sobra" value={reasonSearch} disabled={!!editing} onChange={e=>{setReasonSearch(e.target.value); setLimit(30);}}/>
+              {!shown.length && <p>Nenhuma divergência neste filtro.</p>}
+              {shown.slice(0,limit).map(v=><article className="ia-reason" key={v.itemKey}>
+                <div><strong>{v.kind} · {v.quantity || 1} un.</strong> {v.description || 'Produto não identificado'}
+                <p>{v.identifier || v.imei} · {v.productCode} {v.reference}</p>
+                {v.note?.reason && <p className="ia-comment">{v.note.reason}<br/>{v.note.author} · {formatDateTime(v.note.updated)}</p>}</div>
+                {editing===v.itemKey ? <div><textarea autoFocus aria-label="Justificativa" maxLength={600} rows={3} value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Descreva o motivo desta diferença"/>
+                  <div className="ia-buttons"><button disabled={saving || !draft.trim()} onClick={()=>void saveReason()}>Salvar justificativa</button>
+                  <button disabled={saving} onClick={()=>{setEditing('');setReasonStatus('');}}>Cancelar</button></div><span role="alert">{reasonStatus}</span></div>
+                  :session.status!=='CANCELLED' && <button disabled={!!editing} onClick={()=>{setEditing(v.itemKey);setReasonStatus('');setDraft(v.note?.reason || '');}}>{v.note?.reason?'Editar':'Justificar'}</button>}
+              </article>)}
+              {!editing && <p role="status">{reasonStatus}</p>}
+              {shown.length>limit && <button onClick={()=>setLimit(n=>n+30)}>Mostrar mais</button>}
+            </section>}
             {tab === 'conference' && (
               <section className="inventory-audit-main-grid">
                 <div className="inventory-audit-scanner-card">
@@ -1040,7 +1153,7 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
                       <AlertTriangle size={38} />
                       <strong>Sessão antiga por categoria</strong>
                       <span>Esta conferência foi criada no formato anterior. Para evitar tratar wearable como IMEI numérico ou misturar regras antigas, abra a Conferência unificada.</span>
-                      <button className="primary" type="button" onClick={() => void beginAudit(false)} disabled={starting}>
+                      <button className="primary" type="button" onClick={() => void beginAudit(false)} disabled={busy}>
                         {starting ? <Loader2 className="animate-spin" size={16} /> : <RefreshCw size={16} />}
                         Abrir conferência unificada
                       </button>
@@ -1079,14 +1192,14 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
                         <div className="inventory-audit-manual-label"><Keyboard size={16} /><div><strong>Leitor físico ou digitação</strong><span>IMEI ou serial para os produtos identificados por unidade. Acessórios usam código de barras e permitem informar quantidade.</span></div></div>
                         <form onSubmit={(event) => { event.preventDefault(); void submitScan(manualValue, 'MANUAL'); }}>
                           <input
-                            ref={manualInputRef}
+                            ref={manualInputRef} disabled={busy}
                             value={manualValue}
                             onChange={(event) => setManualValue(event.target.value)}
                             placeholder="Bipe IMEI, serial ou código de barras"
                             inputMode="text"
                             autoComplete="off"
                           />
-                          <button disabled={!manualValue.trim() || scanning}>{scanning ? <Loader2 className="animate-spin" size={16} /> : <ScanLine size={16} />} Conferir</button>
+                          <button disabled={!manualValue.trim() || busy}>{scanning ? <Loader2 className="animate-spin" size={16} /> : <ScanLine size={16} />} Conferir</button>
                         </form>
                       </div>
                     </>
@@ -1105,16 +1218,17 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
                         {lastRead.quantityMode && lastRead.auditType === 'ACESSORIOS' && (
                           <div className="inventory-audit-quantity-box">
                             <div>
-                              <span>QUANTIDADE FÍSICA</span>
+                              <span>UNIDADES A ADICIONAR</span>
                               <small>Esperado para este código: {formatNumber(lastRead.quantityExpected || 0)} • já conferido: {formatNumber(lastRead.quantityChecked || 0)} • falta: {formatNumber(lastRead.quantityRemaining || 0)}</small>
                             </div>
                             <input
-                              type="number"
+                              autoFocus onFocus={e=>e.target.select()} max="9999" type="number"
                               min="1"
                               step="1"
                               inputMode="numeric"
                               value={accessoryQuantity}
-                              onChange={(event) => setAccessoryQuantity(event.target.value.replace(/\D/g, ''))}
+                              onChange={(event) => setAccessoryQuantity(event.target.value)}
+                              onKeyDownCapture={event=>{if (['e','E','+','-','.',','].includes(event.key)) event.preventDefault();}}
                               onKeyDown={(event) => {
                                 if (event.key === 'Enter') {
                                   event.preventDefault();
@@ -1126,11 +1240,13 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
                             <button
                               type="button"
                               onClick={() => void confirmAccessoryQuantity()}
-                              disabled={scanning || Number(accessoryQuantity || 0) <= 0}
+                              disabled={scanning || !/^[1-9]\d{0,3}$/.test(accessoryQuantity)}
                             >
                               {scanning ? <Loader2 className="animate-spin" size={15} /> : <Check size={15} />}
                               Confirmar quantidade
                             </button>
+                            {Number(accessoryQuantity) > (lastRead.quantityRemaining || 0) && <strong style={{gridColumn:'1/-1',color:'#9a3412'}}>Sobra nesta leitura: {Number(accessoryQuantity) - (lastRead.quantityRemaining || 0)} un.</strong>}
+                            <button type="button" disabled={scanning} style={{background:'#475569'}} onClick={()=>{pendingAccessoryCodeRef.current='';setLastRead(null);setError('');window.setTimeout(()=>manualInputRef.current?.focus(),50);}}>Cancelar leitura</button>
                           </div>
                         )}
                       </div>
@@ -1152,7 +1268,7 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
                   ) : (
                     <div className="inventory-audit-product-list">
                       {missingProducts.slice(0, 12).map((product, index) => (
-                        <button key={`${product.productCode}-${product.reference}`} onClick={() => setTab('pending')}>
+                        <button disabled={busy} key={`${product.productCode}-${product.reference}`} onClick={() => setTab('pending')}>
                           <span className="inventory-audit-rank">{String(index + 1).padStart(2, '0')}</span>
                           <div className="min-w-0">
                             <strong>{product.description}</strong>
@@ -1176,7 +1292,7 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
                     <div className="inventory-audit-unexpected-preview">
                       <span>ÚLTIMAS DIVERGÊNCIAS</span>
                       {visibleUnexpected.slice(0, 4).map((item) => (
-                        <div key={item.id}><code>{item.identifier || item.imei}</code><small>{item.description || 'Código não localizado'}{item.foundStore ? ` • base: ${item.foundStore}` : ''}</small></div>
+                        <div key={item.id}><code>{item.identifier || item.imei}</code><small>{item.quantity || 1} un. · {item.description || 'Código não localizado'}{item.foundStore ? ` • base: ${item.foundStore}` : ''}</small></div>
                       ))}
                     </div>
                   )}
@@ -1223,7 +1339,7 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
                 <div className="inventory-audit-card-title"><div><span>RASTREABILIDADE</span><h2>Histórico de {auditMeta.label.toLowerCase()}</h2></div></div>
                 <div className="inventory-audit-history-list">
                   {history.map((item) => (
-                    <button key={item.id} className={session.id === item.id ? 'selected' : ''} onClick={() => void loadSession(item.id)}>
+                    <button key={item.id} className={session.id === item.id ? 'selected' : ''} disabled={busy} onClick={() => void loadSession(item.id).then(()=>setTab('conference')).catch(e=>setError(e.message))}>
                       <div className={`inventory-audit-history-icon ${item.status.toLowerCase()}`}>{item.status === 'COMPLETED' ? <CheckCircle2 size={18} /> : item.status === 'ACTIVE' ? <ScanLine size={18} /> : <XCircle size={18} />}</div>
                       <div><strong>{item.storeName}</strong><span>{item.auditLabel || item.auditType} • {item.operatorName} • {formatDateTime(item.startedAt)}</span></div>
                       <span className={`inventory-audit-status ${item.status.toLowerCase()}`}>{item.status === 'ACTIVE' ? 'EM ANDAMENTO' : item.status === 'COMPLETED' ? 'FINALIZADA' : 'CANCELADA'}</span>
@@ -1244,7 +1360,7 @@ export default function InventoryAuditModule({ currentUser, onOpenSampleConferen
                     <div key={item.id}>
                       <span className={`inventory-audit-badge ${item.result.toLowerCase()}`}>{meta.label}</span>
                       <code>{item.identifier || item.imei || item.rawValue || '—'}</code>
-                      <strong>{item.description || 'Código sem produto associado'}</strong>
+                      <strong>{item.requested || 1} un. · {item.description || 'Código sem produto associado'}</strong>
                       <small>{item.foundStore && item.foundStore !== session.storeName ? `Base: ${item.foundStore} • ` : ''}{formatDateTime(item.createdAt)}</small>
                     </div>
                   );

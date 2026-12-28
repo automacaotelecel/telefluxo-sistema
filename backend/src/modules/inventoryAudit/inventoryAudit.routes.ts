@@ -123,6 +123,8 @@ function categoryMatchesAuditType(auditType: AuditType, category: unknown): bool
 function classifyAuditCategory(category: unknown, description: unknown): string {
   const c = normalizeText(category);
   const d = normalizeText(description);
+  if (categoryMatchesAuditType('APARELHOS', c) && !/ACESSORIO|ACCESSOR/.test(c)) return 'APARELHOS';
+  if (categoryMatchesAuditType('ACESSORIOS', c) || /^(CAPA|PELICULA|PROTETOR|PULSEIRA|CASE|COVER|CARREGADOR)\b/.test(d)) return 'ACESSORIOS';
   if (/WEARABLE|WATCH|RELOGIO|GALAXY RING/.test(c) || /\b(WATCH|GALAXY RING|FIT[0-9])\b/.test(d)) return 'WEARABLES';
   if (/TABLET|\bTAB\b/.test(c) || /GALAXY TAB|\bTABLET\b/.test(d)) return 'TABLETS';
   if (/NOTEBOOK|LAPTOP|COMPUTADOR|COMPUTER/.test(c) || /GALAXY BOOK|\bNOTEBOOK\b/.test(d)) return 'NOTEBOOKS';
@@ -187,6 +189,8 @@ function inferScanAuditType(
   expectedCategory?: string
 ): string {
   if (sessionAuditType !== 'GERAL') return sessionAuditType;
+  if (/^[BRPX]:/.test(scan.imei)) return 'ACESSORIOS';
+  if (/^I:/.test(scan.imei)) return 'APARELHOS';
   return classifyAuditCategory(expectedCategory || '', scan?.description || '');
 }
 
@@ -370,7 +374,9 @@ async function getAuditStockRows(storeName?: string): Promise<AuditStockRow[]> {
     enriched.push({
       ...row,
       storeName: auditStoreDisplay(row.storeName),
-      category: masterCategory || row.category,
+      category: categoryMatchesAuditType('ACESSORIOS', row.category) ? row.category : masterCategory || row.category,
+      barcode: row.barcode || (resolution.group?.rows.find(r =>
+        normalizeLookupKey(r.sourceCode) === normalizeLookupKey(row.productCode) && r.barcode)?.barcode ?? null),
     });
   }
 
@@ -625,6 +631,20 @@ function buildExpectedSnapshot(stockRows: AuditStockRow[], auditType: AuditType)
   };
 }
 
+// Tabelas auxiliares aditivas. Sessões antigas continuam legíveis.
+let auditReady: Promise<void> | undefined;
+function ensureAuditDetails() {
+  return auditReady ??= (async () => {
+    await prisma.$executeRaw`CREATE TABLE IF NOT EXISTS AuditAccessoryCount (
+      scanId TEXT PRIMARY KEY REFERENCES InventoryAuditScan(id) ON DELETE CASCADE,
+      requested INTEGER NOT NULL, excess INTEGER NOT NULL)`;
+    await prisma.$executeRaw`CREATE TABLE IF NOT EXISTS AuditDifferenceNote (
+      sessionId TEXT NOT NULL REFERENCES InventoryAuditSession(id) ON DELETE CASCADE,
+      itemKey TEXT NOT NULL, reason TEXT NOT NULL, author TEXT NOT NULL, updated TEXT NOT NULL,
+      PRIMARY KEY(sessionId,itemKey))`;
+  })().catch(error => { auditReady = undefined; throw error; });
+}
+
 async function buildSessionPayload(sessionId: string) {
   const session = await prisma.inventoryAuditSession.findUnique({
     where: { id: sessionId },
@@ -633,7 +653,8 @@ async function buildSessionPayload(sessionId: string) {
 
   const config = auditTypeConfig((session as any).auditType);
 
-  const [expectedItemsRaw, scans] = await Promise.all([
+  await ensureAuditDetails();
+  const [expectedItemsRaw, scans, quantities, notes] = await Promise.all([
     prisma.inventoryAuditExpectedItem.findMany({
       where: { sessionId },
       orderBy: [{ description: 'asc' }, { imei: 'asc' }],
@@ -642,12 +663,21 @@ async function buildSessionPayload(sessionId: string) {
       where: { sessionId },
       orderBy: { createdAt: 'desc' },
     }),
+    prisma.$queryRaw<Array<{scanId:string; requested:number; excess:number}>>`
+      SELECT q.* FROM AuditAccessoryCount q JOIN InventoryAuditScan s ON s.id=q.scanId WHERE s.sessionId=${sessionId}`,
+    prisma.$queryRaw<Array<{itemKey:string; reason:string; author:string; updated:string}>>`
+      SELECT * FROM AuditDifferenceNote WHERE sessionId=${sessionId}`,
   ]);
-
+  const counts = new Map(quantities.map(q => [q.scanId,q]));
+  const reasons = new Map(notes.map(note => [note.itemKey,note]));
+  const groupIds = new Map<string,string>();
   const expectedItems = expectedItemsRaw.map((rawItem: any) => {
     const item = enrichExpectedItemForUnifiedSession(rawItem, config.auditType);
+    const group = JSON.stringify([item.auditType, rawItem.imei.replace(/#\d{6}$/, ''), item.productCode, item.reference, item.description]);
+    if (!groupIds.has(group)) groupIds.set(group, rawItem.id);
+    const itemKey = 'F:' + groupIds.get(group);
     return {
-      ...item,
+      ...item, itemKey, note: reasons.get(itemKey),
       identifier: baseExpectedIdentifier(rawItem.imei, config.auditType),
       imei: baseExpectedIdentifier(rawItem.imei, config.auditType),
     };
@@ -672,6 +702,10 @@ async function buildSessionPayload(sessionId: string) {
 
     return {
       ...scan,
+      identifier: config.auditType === 'GERAL' ? showUnifiedIdentifier(scan.imei) : scan.imei,
+      itemKey: 'S:' + scan.id, note: reasons.get('S:' + scan.id),
+      quantity: Number(counts.get(scan.id)?.excess || 1),
+      requested: Number(counts.get(scan.id)?.requested || 1),
       auditType: inferScanAuditType(scan, config.auditType, expectedCategory),
       stockType: 'ESTOQUE',
     };
@@ -755,7 +789,7 @@ async function buildSessionPayload(sessionId: string) {
     const row = ensureBreakdown(scan.auditType || config.auditType);
     if (scan.result === 'UNEXPECTED' || scan.result === 'AMBIGUOUS') row.unexpected++;
     if (scan.result === 'DUPLICATE') row.duplicates++;
-    if (scan.result === 'EXCESS') row.excess++;
+    if (scan.result === 'EXCESS') row.excess += scan.quantity;
     if (scan.result === 'INVALID') row.invalid++;
   }
   Object.values(breakdown).forEach((row) => { row.progress = row.expected ? Math.round((row.checked / row.expected) * 1000) / 10 : 0; });
@@ -776,7 +810,7 @@ async function buildSessionPayload(sessionId: string) {
       pending,
       unexpected: unexpectedOnlyScans.length,
       duplicates: duplicateScans.length,
-      excess: excessScans.length,
+      excess: excessScans.reduce((n,r) => n + r.quantity, 0),
       invalid: invalidScans.length,
       progress: expected > 0 ? Math.round((checked / expected) * 1000) / 10 : 0,
     },
@@ -1472,10 +1506,14 @@ async function scanUnified(req: Request, res: Response, session: any) {
   const barcode = extractBarcode(rawValue);
   const lookupKey = normalizeLookupKey(rawValue);
   const confirmQuantity = req.body?.confirmQuantity === true;
-  const requestedQuantityRaw = Number(req.body?.quantity ?? 1);
-  const requestedQuantity = Number.isFinite(requestedQuantityRaw)
-    ? Math.min(Math.max(Math.trunc(requestedQuantityRaw), 1), 9999)
-    : 1;
+  const requestedQuantity = req.body?.quantity;
+  if (!rawValue || rawValue.length > 128 || (confirmQuantity &&
+      (!Number.isInteger(requestedQuantity) || requestedQuantity < 1 || requestedQuantity > 9999))) {
+    return res.status(400).json({error:'Confira o código e informe uma quantidade inteira de 1 a 9999.'});
+  }
+  const codes = [barcode];
+  if (/^\d{12}$/.test(barcode)) codes.push('0' + barcode);
+  if (/^0\d{12}$/.test(barcode)) codes.push(barcode.slice(1));
 
   const keys = [...new Set([
     imei ? `I:${imei}` : '',
@@ -1492,7 +1530,7 @@ async function scanUnified(req: Request, res: Response, session: any) {
     where: {
       sessionId: session.id,
       OR: [
-        ...(barcode ? [{ imei: { startsWith: `B:${barcode}#` } }] : []),
+        ...codes.filter(Boolean).map(code => ({imei: {startsWith: 'B:' + code + '#'}})),
         ...(lookupKey ? [{ imei: { startsWith: `R:${lookupKey}#` } }] : []),
         ...(lookupKey ? [{ imei: { startsWith: `P:${lookupKey}#` } }] : []),
         ...(rawValue ? [{ reference: rawValue }, { productCode: rawValue }] : []),
@@ -1504,104 +1542,53 @@ async function scanUnified(req: Request, res: Response, session: any) {
   const match = exactUnitItems.map((item: any) => enrichExpectedItemForUnifiedSession(item, 'GERAL'));
   let accessoryItems = accessoryOrReferenceItems
     .map((item: any) => enrichExpectedItemForUnifiedSession(item, 'GERAL'))
-    .filter((item: any) => item.auditType === 'ACESSORIOS');
+    .filter((item: any) => item.auditType === 'ACESSORIOS' && item.identifierMode === 'BARCODE');
 
   const nonAccessoryLookupItems = accessoryOrReferenceItems
     .map((item: any) => enrichExpectedItemForUnifiedSession(item, 'GERAL'))
     .filter((item: any) => item.auditType !== 'ACESSORIOS');
 
-  // Se a sessão foi aberta antes de o barcode chegar ao Stock, tentamos
-  // recuperar o acessório diretamente da base ATUAL da loja. Isso evita que
-  // um item existente apareça como "fora da base" só porque a foto inicial
-  // foi criada antes da sincronização do código de barras.
-  if (accessoryItems.length === 0 && (barcode || lookupKey)) {
-    const currentStockHits = await prisma.stock.findMany({
-      where: {
-        storeName: auditStoreDisplay(session.storeName),
-        stockType: { equals: 'ESTOQUE' },
-        quantity: { gt: 0 },
-        OR: [
-          ...(barcode ? [{ barcode }, { barcode: rawValue }] : []),
-          ...(rawValue ? [{ reference: rawValue }, { productCode: rawValue }] : []),
-        ],
-      },
-      select: {
-        id: true,
-        productCode: true,
-        reference: true,
-        description: true,
-        category: true,
-        quantity: true,
-        barcode: true,
-      },
-      take: 100,
+  // O EAN identifica o produto. O saldo vem exclusivamente da foto da sessão.
+  const exactBarcode = accessoryItems.filter(item => item.imei.startsWith('B:') && codes.includes(showUnifiedIdentifier(item.imei)));
+  if (exactBarcode.length) accessoryItems = exactBarcode;
+  let catalog: {productCode:string; reference:string; description:string} | undefined;
+  let noStock = false;
+  if (!match.length && !accessoryItems.length && !nonAccessoryLookupItems.length && barcode) {
+    // Usa somente os dados cadastrais, nunca o nome ou o saldo de outra loja.
+    const candidates = await prisma.stock.findMany({
+      where: {barcode: {in: codes}, stockType: 'ESTOQUE'},
+      select: {productCode:true, reference:true, description:true, category:true},
     });
-
-    const accessoryStockHits = currentStockHits.filter(
-      (row: any) => classifyAuditCategory(row.category, row.description) === 'ACESSORIOS',
-    );
-
-    if (accessoryStockHits.length > 0) {
-      const stockIds = accessoryStockHits.map((row: any) => row.id);
-      let existingFromThoseStocks = await prisma.inventoryAuditExpectedItem.findMany({
-        where: { sessionId: session.id, stockId: { in: stockIds } },
-        orderBy: { imei: 'asc' },
-      });
-
-      // Sessões muito antigas podem nem ter criado as unidades do acessório.
-      // Nesse caso, anexamos à conferência as unidades que existem AGORA no
-      // estoque comercial. Sem alteração de schema e sem apagar o histórico.
-      if (existingFromThoseStocks.length === 0) {
-        const rowsToCreate: Array<{
-          sessionId: string;
-          stockId: string;
-          imei: string;
-          productCode: string;
-          reference: string;
-          description: string;
-          category: string;
-        }> = [];
-
-        let index = 0;
-        const effectiveCode = barcode || normalizeBarcode(accessoryStockHits[0]?.barcode) || lookupKey || 'ACESSORIO';
-
-        for (const stockRow of accessoryStockHits) {
-          const quantity = Math.max(0, Math.trunc(Number(stockRow.quantity || 0)));
-          for (let unit = 0; unit < quantity; unit += 1) {
-            index += 1;
-            rowsToCreate.push({
-              sessionId: session.id,
-              stockId: stockRow.id,
-              imei: `B:${effectiveCode}#${String(index).padStart(6, '0')}`,
-              productCode: stockRow.productCode,
-              reference: stockRow.reference,
-              description: stockRow.description,
-              category: stockRow.category,
-            });
-          }
-        }
-
-        if (rowsToCreate.length > 0) {
-          await prisma.inventoryAuditExpectedItem.createMany({
-            data: rowsToCreate,
-          });
-          existingFromThoseStocks = await prisma.inventoryAuditExpectedItem.findMany({
-            where: { sessionId: session.id, stockId: { in: stockIds } },
-            orderBy: { imei: 'asc' },
-          });
-        }
+    const accessories = candidates.filter(r => classifyAuditCategory(r.category,r.description) === 'ACESSORIOS');
+    // Apenas as linhas que vinculam a etiqueta ao SKU, sem cruzar todas as variantes do grupo.
+    const aliases = new Set<string>();
+    if (!imei && /^\d{8,14}$/.test(barcode)) {
+      const master = await resolveProductMaster({barcode,source:'BIPADOR_ESTOQUE'});
+      for (const row of master.group?.rows || []) {
+        if (![row.barcode,row.barcode2].some(code => codes.includes(normalizeBarcode(code)))) continue;
+        if (classifyAuditCategory([row.category,row.category2,row.category3].join(' '),row.description) !== 'ACESSORIOS') continue;
+        if (row.sourceCode) aliases.add(row.sourceCode);
+        accessories.push({productCode:row.sourceCode,reference:row.reference,description:row.description || row.fullDescription,category:'ACESSORIOS'});
       }
-
-      accessoryItems = existingFromThoseStocks
-        .map((item: any) => enrichExpectedItemForUnifiedSession(item, 'GERAL'))
-        .filter((item: any) => item.auditType === 'ACESSORIOS');
+    }
+    catalog = accessories[0];
+    if (catalog) {
+      const products = [...new Set(accessories.map(r => r.productCode).filter(Boolean))];
+      const local = products.length ? await prisma.inventoryAuditExpectedItem.findMany({
+        where: {sessionId:session.id, productCode:{in:products}}, orderBy:{imei:'asc'},
+      }) : [];
+      accessoryItems = local.map(r => enrichExpectedItemForUnifiedSession(r,'GERAL'))
+        .filter(r => r.identifierMode === 'BARCODE' && r.auditType === 'ACESSORIOS' &&
+          (!r.imei.startsWith('B:') || aliases.has(r.productCode) || codes.includes(showUnifiedIdentifier(r.imei))));
+      if (products.length > 1 && !accessoryItems.length) catalog = {productCode:'',reference:'',description:'Acessório com mais de um cadastro'};
+      noStock = !accessoryItems.length;
     }
   }
-
-  // ACESSÓRIOS: código de barras/referência/código do produto identifica o
-  // grupo; o usuário informa a quantidade física. Códigos repetidos são
-  // válidos e somam todas as unidades daquele grupo.
-  if (accessoryItems.length > 0) {
+  if (!match.length && (accessoryItems.length || noStock)) {
+    const distinct = new Set(accessoryItems.map(r => r.productCode || r.reference || r.description));
+    if (distinct.size > 1) {
+      return res.status(409).json({error:'Há vários produtos com esse código nesta loja. Use o código individual do produto ou uma referência exclusiva.'});
+    }
     const pendingItems = accessoryItems.filter((item: any) => item.checkedAt === null);
     const totalExpected = accessoryItems.length;
     const totalChecked = totalExpected - pendingItems.length;
@@ -1611,8 +1598,8 @@ async function scanUnified(req: Request, res: Response, session: any) {
     const uniqueDescriptions = [...new Set(
       accessoryItems.map((item: any) => String(item.description || '').trim()).filter(Boolean),
     )];
-    const primary = pendingItems[0] || accessoryItems[0];
-    const displayDescription: string = uniqueDescriptions.length === 1
+    const primary = pendingItems[0] || accessoryItems[0] || catalog;
+    const displayDescription: string = noStock ? catalog!.description : uniqueDescriptions.length === 1
       ? String(uniqueDescriptions[0] || primary?.description || 'Acessório')
       : `${uniqueProducts.size} produtos vinculados a este identificador`;
 
@@ -1625,15 +1612,15 @@ async function scanUnified(req: Request, res: Response, session: any) {
           identifier: rawValue,
           rawValue,
           result: 'QUANTITY_REQUIRED',
-          title: 'Acessório identificado',
-          message: pendingItems.length > 0
+          title: noStock ? 'Acessório sem saldo previsto nesta loja' : 'Acessório identificado',
+          message: noStock ? 'As unidades informadas serão registradas como sobra nesta loja.' : pendingItems.length > 0
             ? 'Informe quantas unidades físicas deste acessório você encontrou.'
             : 'Toda a quantidade esperada deste acessório já foi conferida.',
           source,
           auditType: 'ACESSORIOS',
           stockType: 'ESTOQUE',
-          productCode: uniqueProducts.size === 1 ? primary?.productCode || null : null,
-          reference: uniqueProducts.size === 1 ? primary?.reference || null : null,
+          productCode: uniqueProducts.size <= 1 ? primary?.productCode || null : null,
+          reference: uniqueProducts.size <= 1 ? primary?.reference || null : null,
           description: displayDescription,
           foundStore: session.storeName,
           createdAt: new Date().toISOString(),
@@ -1647,41 +1634,40 @@ async function scanUnified(req: Request, res: Response, session: any) {
       });
     }
 
-    const toCheck = pendingItems.slice(0, requestedQuantity);
-    let updatedCount = 0;
-
-    if (toCheck.length > 0) {
-      const updated = await prisma.inventoryAuditExpectedItem.updateMany({
-        where: {
-          id: { in: toCheck.map((item: any) => item.id) },
-          checkedAt: null,
-        },
-        data: { checkedAt: new Date() },
-      });
-      updatedCount = updated.count;
-    }
-
-    const excessCount = Math.max(0, requestedQuantity - updatedCount);
+    await ensureAuditDetails();
+    const saved = await prisma.$transaction(async tx => {
+      const active = await tx.inventoryAuditSession.findUnique({where:{id:session.id}});
+      if (active?.status !== 'ACTIVE') return null;
+      const toCheck = pendingItems.slice(0, requestedQuantity);
+      let updatedCount = 0;
+      for (let i=0; i<toCheck.length; i+=400) {
+        const part = toCheck.slice(i,i+400);
+        const updated = await tx.inventoryAuditExpectedItem.updateMany({
+          where:{id:{in:part.map(item => item.id)}, sessionId:session.id, checkedAt:null},
+          data:{checkedAt:new Date()},
+        });
+        if (updated.count !== part.length) throw new Error('Saldo atualizado em outra leitura. Recarregue a conferência.');
+        updatedCount += updated.count;
+      }
+      const excessCount = requestedQuantity - updatedCount;
+      const scan = await tx.inventoryAuditScan.create({data:{
+        sessionId:session.id, imei: barcode ? 'B:' + barcode : 'R:' + lookupKey, rawValue,
+        result:excessCount ? 'EXCESS' : 'FOUND', source,
+        productCode:primary?.productCode || null, reference:primary?.reference || null,
+        description:displayDescription, foundStore:null,
+      }});
+      await tx.$executeRaw`INSERT INTO AuditAccessoryCount(scanId,requested,excess)
+        VALUES(${scan.id},${requestedQuantity},${excessCount})`;
+      return {scan, updatedCount, excessCount};
+    });
+    if (!saved) return res.status(409).json({error:'Conferência encerrada.'});
+    const {scan, updatedCount, excessCount} = saved;
     const remainingAfter = Math.max(0, pendingItems.length - updatedCount);
     const result = excessCount > 0 ? 'EXCESS' : updatedCount > 0 ? 'FOUND' : 'EXCESS';
     const title = excessCount > 0 ? 'Quantidade acima do estoque esperado' : 'Acessório conferido';
     const message = excessCount > 0
       ? `${updatedCount} unidade(s) esperada(s) foram conferidas e ${excessCount} unidade(s) ficaram como excedente.`
       : `${updatedCount} unidade(s) conferida(s). ${remainingAfter} unidade(s) ainda pendente(s) para este acessório.`;
-
-    const scan = await prisma.inventoryAuditScan.create({
-      data: {
-        sessionId: session.id,
-        imei: barcode ? `B:${barcode}` : `R:${lookupKey || rawValue.toUpperCase()}`,
-        rawValue,
-        result,
-        source,
-        productCode: uniqueProducts.size === 1 ? primary?.productCode ?? null : null,
-        reference: uniqueProducts.size === 1 ? primary?.reference ?? null : null,
-        description: displayDescription || null,
-        foundStore: session.storeName,
-      },
-    });
 
     const payload = await buildSessionPayload(session.id);
     return res.json({
@@ -1697,8 +1683,8 @@ async function scanUnified(req: Request, res: Response, session: any) {
         source,
         auditType: 'ACESSORIOS',
         stockType: 'ESTOQUE',
-        productCode: uniqueProducts.size === 1 ? primary?.productCode || null : null,
-        reference: uniqueProducts.size === 1 ? primary?.reference || null : null,
+        productCode: uniqueProducts.size <= 1 ? primary?.productCode || null : null,
+        reference: uniqueProducts.size <= 1 ? primary?.reference || null : null,
         description: displayDescription,
         foundStore: session.storeName,
         createdAt: scan.createdAt,
@@ -1713,6 +1699,8 @@ async function scanUnified(req: Request, res: Response, session: any) {
       ...payload,
     });
   }
+
+  if (confirmQuantity) return res.status(409).json({error:'A quantidade só é permitida para acessórios identificados. Cancele e leia novamente.'});
 
   // Caso o usuário digite a REFERÊNCIA/CÓDIGO de um wearable, tablet,
   // notebook ou aparelho, reconhecemos o produto, mas NÃO damos baixa porque
@@ -1798,7 +1786,7 @@ async function scanUnified(req: Request, res: Response, session: any) {
     const sameStoreHits = hits.filter(
       (row: any) => auditStoreKey(row.storeName) === auditStoreKey(session.storeName),
     );
-    const found = sameStoreHits[0] || hits[0] || null;
+    const found = sameStoreHits[0] || hits.find(h => classifyAuditCategory(h.category,h.description) !== 'ACESSORIOS') || null;
 
     if (found) {
       foundStore = found.storeName;
@@ -1907,6 +1895,31 @@ router.post('/sessions/:id/scan', async (req: Request, res: Response) => {
   } catch (error: any) {
     console.error('Erro inventory-audit/scan:', error);
     return res.status(500).json({ error: error?.message || 'Erro ao registrar leitura.' });
+  }
+});
+
+router.put('/sessions/:id/reason', async (req, res) => {
+  try {
+    const user = await resolveUser(req.body?.userId);
+    if (!user) return res.status(401).json({error:'Usuário não identificado.'});
+    const id = String(req.params.id);
+    const session = await prisma.inventoryAuditSession.findUnique({where:{id}});
+    if (!session || !canAccessStore(user,session.storeName)) return res.status(403).json({error:'Sem acesso à loja.'});
+    if (session.status === 'CANCELLED') return res.status(409).json({error:'Conferência cancelada.'});
+    const {itemKey,reason} = req.body;
+    if (typeof reason !== 'string' || reason.length > 600) return res.status(400).json({error:'Use até 600 caracteres.'});
+    const data = await buildSessionPayload(id);
+    if (!data || ![...data.missingItems,...data.unexpectedScans].some(row => row.itemKey === itemKey)) {
+      return res.status(409).json({error:'Divergência não encontrada. Atualize a conferência.'});
+    }
+    const note = {itemKey,reason:reason.trim(),author:user.name,updated:new Date().toISOString()};
+    await prisma.$executeRaw`INSERT INTO AuditDifferenceNote(sessionId,itemKey,reason,author,updated)
+      VALUES(${id},${itemKey},${note.reason},${note.author},${note.updated})
+      ON CONFLICT(sessionId,itemKey) DO UPDATE SET reason=excluded.reason, author=excluded.author, updated=excluded.updated`;
+    return res.json({success:true,note});
+  } catch (e) {
+    console.error('inventory-audit/reason',e);
+    return res.status(500).json({error:'Não foi possível salvar a justificativa.'});
   }
 });
 
@@ -2025,7 +2038,7 @@ router.get('/dashboard', async (req: Request, res: Response) => {
           prisma.inventoryAuditScan.findMany({
             where: { sessionId: { in: sessionIds } },
             select: {
-              sessionId: true,
+              id: true, sessionId: true,
               result: true,
             },
           }),
@@ -2046,12 +2059,20 @@ router.get('/dashboard', async (req: Request, res: Response) => {
       scansBySession.set(scan.sessionId, list);
     }
 
+    await ensureAuditDetails();
+    const extraCounts = new Map<string,number>();
+    for(let i=0; i<sessionIds.length; i+=400) {
+      const ids = sessionIds.slice(i,i+400);
+      const counts = await prisma.$queryRawUnsafe<Array<{scanId:string; excess:number}>>(
+        'SELECT q.scanId,q.excess FROM AuditAccessoryCount q JOIN InventoryAuditScan s ON s.id=q.scanId WHERE q.excess>0 AND s.sessionId IN ('+ids.map(()=>'?').join(',')+')', ...ids);
+      for(const q of counts) extraCounts.set(q.scanId,Number(q.excess));
+    }
     const sessionMetrics = sessions.map((session: any) => {
       const expected = expectedBySession.get(session.id) || [];
       const sessionScans = scansBySession.get(session.id) || [];
       const checked = expected.filter((item) => item.checkedAt !== null).length;
       const missing = Math.max(expected.length - checked, 0);
-      const unexpected = sessionScans.filter((scan) => scan.result === 'UNEXPECTED').length;
+      const unexpected = sessionScans.reduce((n,r) => n + (r.result === 'EXCESS' ? extraCounts.get(r.id) ?? 1 : ['UNEXPECTED','AMBIGUOUS'].includes(r.result) ? 1 : 0), 0);
       const duplicates = sessionScans.filter((scan) => scan.result === 'DUPLICATE').length;
       const invalid = sessionScans.filter((scan) => scan.result === 'INVALID').length;
       const adherence = expected.length > 0 ? Math.round((checked / expected.length) * 1000) / 10 : 0;

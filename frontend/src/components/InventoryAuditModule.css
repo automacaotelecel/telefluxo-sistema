@@ -103,3 +103,21 @@
 /* Quantidade para acessórios: o código de barras identifica o grupo e a contagem é informada pelo usuário. */
 .inventory-audit-quantity-box{display:grid;grid-template-columns:minmax(0,1fr) 92px auto;align-items:end;gap:9px;margin-top:10px;padding:10px;border:1px solid #fdba74;border-radius:11px;background:#fff7ed}.inventory-audit-quantity-box>div{min-width:0}.inventory-audit-quantity-box>div>span{color:#9a3412;font-size:8px;font-weight:950;letter-spacing:.08em}.inventory-audit-quantity-box>div>small{margin-top:3px;color:#7c2d12;font-size:8px}.inventory-audit-quantity-box input{width:92px;height:38px;padding:0 9px;border:1px solid #fb923c;border-radius:9px;background:#fff;text-align:center;font-size:15px;font-weight:950;color:#0f172a;outline:none}.inventory-audit-quantity-box input:focus{box-shadow:0 0 0 3px rgba(249,115,22,.13)}.inventory-audit-quantity-box button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:38px;padding:0 12px;border:0;border-radius:9px;background:#f97316;color:#fff;font-size:9px;font-weight:950;cursor:pointer}.inventory-audit-quantity-box button:disabled{cursor:not-allowed;opacity:.5}
 @media (max-width:760px){.inventory-audit-quantity-box{grid-template-columns:1fr 84px}.inventory-audit-quantity-box button{grid-column:1/-1;width:100%}.inventory-audit-quantity-box input{width:84px}}
+
+/* Fechamento da conferência */
+.ia-report{margin:16px 0;padding:18px;border:1px solid #dbe3ed;border-radius:18px;background:white;color:#1e293b;font-size:13px;overflow-wrap:anywhere}
+.ia-report h2{font-size:17px;font-weight:800}
+.ia-report p{color:#475569;margin:6px 0;font-size:12px}
+.ia-report input,.ia-report textarea{width:100%;border-radius:10px;padding:10px;border:1px solid #cbd5e1;font-size:16px}
+.ia-report button,.ia-report a{display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:10px;padding:10px 14px;background:#eef2f7;color:#1e293b;font-weight:700;min-height:42px;cursor:pointer}
+.ia-report a,.ia-reason .ia-buttons button:first-child{background:#c2410c;color:white}
+.ia-report button:disabled{opacity:.5;cursor:default}
+.ia-buttons,.inventory-audit-tabs{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
+.ia-scroll{max-width:100%;overflow:auto}
+.ia-scroll table{width:100%}
+.ia-reason{border-top:1px solid #e2e8f0;display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,40%);gap:14px;padding:14px 0;align-items:start}
+.ia-reason>button{justify-self:end}
+.ia-reason strong{color:#c2410c;margin-right:8px}
+.ia-comment{white-space:pre-wrap;padding:10px;background:#f0fdf4;border-radius:8px}
+.inventory-audit-quantity-box button:last-child{grid-column:1/-1}
+@media(max-width:720px){.ia-reason{grid-template-columns:minmax(0,1fr);gap:4px}.ia-reason>button{justify-self:start}.ia-report{padding:12px}.inventory-audit-tabs{width:100%}.inventory-audit-tabs button{flex:1;min-height:42px;justify-content:center}.inventory-audit-quantity-box input{font-size:16px}}
