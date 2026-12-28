@@ -105,10 +105,13 @@ function project(d: Dashboard, mode: 'month' | 'year') {
   let tim: Amount = null;
   if (
     cut &&
-    cut === f.lastFee &&
+    (monthly
+      ? f.lastFee.startsWith(cut.slice(0, 7)) && f.lastRef.startsWith(cut.slice(0, 7)) &&
+        f.lastFee <= cut && f.lastRef <= cut &&
+        !f.fees.some((r) => r.commission == null && r.commission_known > 0)
+      : cut === f.lastFee && !f.partial) &&
     cut.startsWith(d.to.slice(0, 7)) &&
     cut <= d.to &&
-    !f.partial &&
     f.commission != null &&
     f.price != null &&
     f.value != null &&
@@ -338,11 +341,6 @@ export default function RufinoHome({
                     <>
                       <Trend title="Tendência do mês" values={trend.month[index]} />
                       <Trend title="Tendência anual" values={trend.year[index]} />
-                      {index === 1 && annualTimServices(data) && (
-                        <small title="Fonte e data de corte apenas dos serviços anuais">
-                          Serviços anuais: {annualTimServices(data)!.source} · até {dateBR(annualTimServices(data)!.cut)}
-                        </small>
-                      )}
                     </>
                   ) : (
                     <small>Período encerrado · valores realizados</small>
