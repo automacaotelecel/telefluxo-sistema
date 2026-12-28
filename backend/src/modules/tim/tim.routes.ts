@@ -1,3 +1,4 @@
+import {ensureFinance, saveRefunds} from './tim.refunds';
 import { sellerReport, insuranceSchema, saveInsurance } from './tim.sellers';
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
@@ -94,7 +95,7 @@ export function createTimRoutes({prisma,dbPath}:Params){
   // Open lazily, so enabling TIM doesn't block Samsung startup if the disk is offline.
   let initialized:Promise<void>|null=null;
   const ensure=()=> {
-    if(!initialized) initialized=(async()=>{fs.mkdirSync(path.dirname(dbPath),{recursive:true});const db=await open({filename:dbPath,driver:sqlite3.Database});try{await db.exec('PRAGMA busy_timeout=30000; PRAGMA journal_mode=WAL;');await db.exec(SCHEMA);await db.exec(BURST_SCHEMA);await db.exec(TIM_ANNUAL_SCHEMA);await db.exec(TIM_ANNUAL_DETAILS_SCHEMA);await db.exec(TIM_USERS_SCHEMA);await db.exec(insuranceSchema);}finally{await db.close();}})().catch(e=>{initialized=null;throw e;});
+    if(!initialized) initialized=(async()=>{fs.mkdirSync(path.dirname(dbPath),{recursive:true});const db=await open({filename:dbPath,driver:sqlite3.Database});try{await db.exec('PRAGMA busy_timeout=30000; PRAGMA journal_mode=WAL;');await db.exec(SCHEMA);await db.exec(BURST_SCHEMA);await db.exec(TIM_ANNUAL_SCHEMA);await db.exec(TIM_ANNUAL_DETAILS_SCHEMA);await db.exec(TIM_USERS_SCHEMA);await db.exec(insuranceSchema);await ensureFinance(db);}finally{await db.close();}})().catch(e=>{initialized=null;throw e;});
     return initialized;
   };
   async function connect(){await ensure();const db=await open({filename:dbPath,driver:sqlite3.Database});await db.exec('PRAGMA busy_timeout=30000;');return db;}
@@ -159,6 +160,7 @@ export function createTimRoutes({prisma,dbPath}:Params){
         try{for(const row of data[kind])await stmt.run(...cols.map(c=>row[c]??null));}finally{await stmt.finalize();}
         summary[kind]={received:data[kind].length,partitions:[...groups.keys()],total_records:(await db.get<{n:number}>(`SELECT COUNT(*) AS n FROM ${table(kind)}`))?.n??0};
       }
+      if(payload.rows.refunds!==undefined)summary.refunds=await saveRefunds(db,payload.rows.refunds,payload.allow_regression===true);
       if(payload.rows.insurance!==undefined)summary.insurance=await saveInsurance(db,payload.rows.insurance,payload.allow_regression===true);
       if(burst){
         const byMonth=new Map<string,BurstRow[]>();
@@ -253,6 +255,44 @@ export function createTimRoutes({prisma,dbPath}:Params){
   router.use(readAuth);
   router.get('/sellers',sellerReport(connect));
   // Resumo compacto por data de ativação. O escopo é o mesmo de /report.
+  router.get('/executive/insurance',async(req,res)=>{
+    const to=q(req,'to')
+    if(!validDate(to))return res.status(400).json({error:'Fim do período inválido.'})
+    const scope:Scope=res.locals.timScope,w=scopeWhere(scope),from=to.slice(0,4)+'-01-01'
+    const key=JSON.stringify(['executive-insurance',res.locals.timUserId,w.sql,w.args,to])
+    try{
+      const data=await timReadCache.load(key,async()=>{
+        const db=await connect()
+        try{
+          await db.exec('BEGIN')
+          const insurance=await db.all(`SELECT substr(date,1,7) month,store,status,MAX(date) last,SUM(quantity) records,
+            SUM(CAST(ROUND(amount*100) AS INTEGER))/100.0 amount
+            FROM tim_insurance WHERE date BETWEEN ? AND ? AND ${w.sql}
+            GROUP BY 1,store,status ORDER BY 1,store`,from,to,...w.args)
+          // As competências fechadas usam o detalhe histórico quando existe.
+          // Nunca misturar duas fontes da mesma competência.
+          const mix=await db.all(`WITH lines AS (
+            SELECT date,store,category,cents FROM tim_annual_products_daily
+             WHERE date BETWEEN ? AND ? AND ${w.sql} AND substr(date,1,7) IN (SELECT month FROM tim_annual_detail_months)
+            UNION ALL
+            SELECT date,store,category,CAST(ROUND(revenue*100) AS INTEGER) FROM tim_sales
+             WHERE date BETWEEN ? AND ? AND ${w.sql} AND substr(date,1,7) NOT IN (SELECT month FROM tim_annual_detail_months)
+          ) SELECT substr(date,1,7) month,store,SUM(cents)/100.0 revenue,
+            SUM(CASE WHEN UPPER(category)='APARELHO' THEN cents ELSE 0 END)/100.0 devices,
+            SUM(CASE WHEN UPPER(category) IN ('SERVICO','SERVIÇO','SERVICOS','SERVIÇOS') THEN cents ELSE 0 END)/100.0 services
+            FROM lines GROUP BY 1,store ORDER BY 1,store`,from,to,...w.args,from,to,...w.args)
+          const refunds=await db.all(`SELECT substr(date,1,7) month,store,MAX(date) last,
+            SUM(price) price,SUM(adm) adm,SUM(rebate) rebate FROM tim_refunds WHERE date BETWEEN ? AND ? AND ${w.sql} GROUP BY 1,store`,from,to,...w.args)
+          const daySale=await db.get(`SELECT SUM(revenue) amount FROM tim_sales WHERE date=? AND ${w.sql}`,to,...w.args)
+          const dayCommission=await db.get(`SELECT SUM(commission) amount FROM tim_services WHERE date=? AND ${w.sql}`,to,...w.args)
+          const dayRefund=await db.get(`SELECT SUM(price+adm+rebate) amount FROM tim_refunds WHERE date=? AND ${w.sql}`,to,...w.args)
+          await db.exec('COMMIT')
+          return {insurance,mix,refunds,daySale:daySale?.amount,dayCommission:dayCommission?.amount,dayRefund:dayRefund?.amount}
+        }finally{await db.close()}
+      })
+      return res.json(data)
+    }catch(e){console.error('[TIM] executive',errorMessage(e));return res.status(500).json({error:'Falha ao carregar seguros e vendas TIM.'})}
+  });
   router.get('/services/summary',async(req,res)=>{
     const to=q(req,'to');
     if(!validDate(to))return res.status(400).json({error:'Data de referência inválida.'});

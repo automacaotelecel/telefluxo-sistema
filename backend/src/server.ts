@@ -28,6 +28,7 @@ import { resolveMenuProfile, isSamsungAnalyst } from './modules/security/menuPro
 import { createTimRoutes } from './modules/tim/tim.routes';
 import { createPushRoutes } from './modules/notifications/push.routes';
 import { cacheWriteBarrier, samsungReadCache } from './modules/performance/readCache';
+import { annualPublication } from './modules/annualPublication';
 import { refreshProductMaster, resolveProductMaster } from './modules/productMaster/productMaster.service';
 import { recordProductMasterIssue } from './modules/productMaster/productMasterIssues.service';
 import { matchNotebook, parseNotebookIdentity } from './modules/pontoPedido/pontoPedidoDeviceMatch';
@@ -561,6 +562,7 @@ app.use(cors({
 }));
 
 app.use(express.json({ limit: '100mb' }));
+app.use('/api/sync/anual-v4', annualPublication(ANUAL_DB_PATH, () => samsungReadCache.invalidate()));
 app.use(express.urlencoded({ limit: '100mb', extended: true }));
 
 // PERFORMANCE - INVALIDAÇÃO AUTOMÁTICA DO CACHE
@@ -954,6 +956,10 @@ refreshProductMaster().catch((error) => {
 
 
 type AnnualStoreCompareRow = {
+  aparelhos_valor?: number;
+  servicos_valor?: number;
+  seguro_ate?: string;
+  seguro_dia?: number | null;
   ano: number;
   mes: number;
   loja: string;
@@ -1115,7 +1121,14 @@ async function buildAnnualStoreCompareRows(params: {
       const key = insuranceKey(row);
       const existing = insuranceByStoreMonth.get(key);
       // Prioridades maiores ganham, mesmo que a consulta posterior traga dados.
-      if (existing && existing.prioridade >= prioridade) continue;
+      if (existing && existing.prioridade === prioridade) {
+        if (row.seguro_dia != null) existing.seguro_dia = (existing.seguro_dia || 0) + annualNumber(row.seguro_dia);
+        existing.seguro_total += total;
+        existing.seguro_qtd += qtd;
+        if (String(row.seguro_ate || '') > (existing.seguro_ate || '')) existing.seguro_ate = row.seguro_ate;
+        continue;
+      }
+      if (existing && existing.prioridade > prioridade) continue;
       insuranceByStoreMonth.set(key, {
         ano: Number(row.ano),
         mes: Number(row.mes),
@@ -1125,6 +1138,8 @@ async function buildAnnualStoreCompareRows(params: {
         venda_total: 0,
         venda_qtd: 0,
         seguro_total: total,
+        seguro_dia: row.seguro_dia == null ? null : annualNumber(row.seguro_dia),
+        seguro_ate: String(row.seguro_ate || ''),
         seguro_qtd: qtd,
         seguro_disponivel: true,
         prioridade,
@@ -1194,6 +1209,8 @@ async function buildAnnualStoreCompareRows(params: {
       SELECT ${yearExpr} AS ano, ${monthExpr} AS mes,
              ${lojaExpr} AS loja, COALESCE(cnpj_empresa, '') AS cnpj_empresa,
              ${regionExpr} AS regiao,
+             ${columns.has('data_emissao') ? 'MAX(data_emissao)' : "''"} AS seguro_ate,
+             ${columns.has('data_emissao') ? `SUM(CASE WHEN substr(data_emissao,1,10)='${getBrazilTodayIso()}' THEN ${valorExpr} END)` : 'NULL'} AS seguro_dia,
              SUM(COALESCE(${valorExpr}, 0)) AS seguro_total,
              SUM(COALESCE(${qtdExpr}, 0)) AS seguro_qtd
       FROM ${table}
@@ -1219,23 +1236,28 @@ async function buildAnnualStoreCompareRows(params: {
             COALESCE(cnpj_empresa, '') AS cnpj_empresa,
             COALESCE(regiao, '') AS regiao,
             SUM(COALESCE(total_real, total_liquido, 0)) AS venda_total,
-            SUM(COALESCE(qtd_real, quantidade, 0)) AS venda_qtd
+            SUM(COALESCE(qtd_real, quantidade, 0)) AS venda_qtd,
+            SUM(CASE WHEN UPPER(COALESCE(NULLIF(categoria_real,''),categoria,'')) IN ('APARELHO','APARELHOS','SMARTPHONE','SMARTPHONES','CELULAR','CELULARES') THEN COALESCE(total_real,total_liquido,0) ELSE 0 END) AS aparelhos_valor,
+            SUM(CASE WHEN UPPER(COALESCE(NULLIF(categoria_real,''),categoria,'')) IN ('SERVICO','SERVIÇO','SERVICOS','SERVIÇOS') THEN COALESCE(total_real,total_liquido,0) ELSE 0 END) AS servicos_valor
           FROM vendas_anuais_raw
           WHERE ${securityFilter} ${yearFilter} ${monthFilter}
             AND ano > 0 AND mes BETWEEN 1 AND 12
             AND (cancelado IS NULL OR UPPER(TRIM(CAST(cancelado AS TEXT))) NOT IN
               ('S', 'SIM', 'TRUE', '1', 'CANCELADO', 'CANCELADA'))
             AND NOT (
-              UPPER(COALESCE(categoria_real, categoria, '')) LIKE '%SEGURO%'
-              OR UPPER(COALESCE(descricao, '')) LIKE '%SEGURO%'
-              OR UPPER(COALESCE(descricao, '')) LIKE '%PROTECAO%'
-              OR UPPER(COALESCE(descricao, '')) LIKE '%PROTEÇÃO%'
-              OR UPPER(COALESCE(descricao, '')) LIKE '%GARANTIA%'
+              UPPER(COALESCE(NULLIF(categoria_real,''), categoria, '')) LIKE '%SEGURO%'
+              OR UPPER(COALESCE(NULLIF(categoria_real,''), categoria, '')) LIKE '%GARANTIA%'
+              OR UPPER(COALESCE(NULLIF(categoria_real,''), categoria, '')) LIKE '%PROTECAO%'
+              OR UPPER(COALESCE(NULLIF(categoria_real,''), categoria, '')) LIKE '%PROTEÇÃO%'
+              OR UPPER(COALESCE(descricao, '')) LIKE '%SAMSUNG CARE%'
+              OR UPPER(COALESCE(descricao, '')) LIKE '%CARE+%'
             )
           GROUP BY ano, mes, loja, cnpj_empresa, regiao
         `);
         for (const row of salesRows) {
           const item = ensure(row);
+          item.aparelhos_valor = (item.aparelhos_valor || 0) + annualNumber(row.aparelhos_valor);
+          item.servicos_valor = (item.servicos_valor || 0) + annualNumber(row.servicos_valor);
           item.venda_total += annualNumber(row.venda_total);
           item.venda_qtd += annualNumber(row.venda_qtd);
         }
@@ -1329,11 +1351,13 @@ async function buildAnnualStoreCompareRows(params: {
   }
 
   for (const candidate of insuranceByStoreMonth.values()) {
-    const item = ensure(candidate);
-    item.seguro_total += candidate.seguro_total;
-    item.seguro_qtd += candidate.seguro_qtd;
-    item.seguro_disponivel = true;
-  }
+  const item = ensure(candidate);
+  item.seguro_total += candidate.seguro_total;
+  item.seguro_dia = candidate.seguro_dia ?? null;
+  item.seguro_ate = candidate.seguro_ate || '';
+  item.seguro_qtd += candidate.seguro_qtd;
+  item.seguro_disponivel = true;
+}
 
   return Array.from(map.values())
     .filter((row) => row.ano && row.mes)
@@ -10003,21 +10027,22 @@ const sales = (startDate: string, endDate: string) => {
           ? kpiSeguroPctRede
           : 0;
 
-    const daily = new Map<string, { date: string; faturamento: number; quantidade: number }>();
+    const daily = new Map<string, { date: string; faturamento: number; quantidade: number; vendasExecutivas:number }>();
     const categoryMap = new Map<string, { categoria: string; faturamento: number; quantidade: number }>();
     const regionMap = new Map<string, { regiao: string; faturamento: number; quantidade: number }>();
     const storesMap = new Map<string, any>();
 
     for (const row of salesRows) {
+      const category = homeNormalizeCategory(row.familia) || 'OUTROS';
+      const isInsurance = /SEGURO|PROTECAO|GARANTIA|SAMSUNG CARE|CARE[+]/.test(category+' '+annualNorm(row.descricao));
       const date = String(row.data_emissao || '').slice(0, 10);
       if (date) {
-        const current = daily.get(date) || { date, faturamento: 0, quantidade: 0 };
+        const current = daily.get(date) || { date, faturamento: 0, quantidade: 0, vendasExecutivas:0 };
+        if (!isInsurance) current.vendasExecutivas += homeToNumber(row.total_liquido);
         current.faturamento += homeToNumber(row.total_liquido);
         current.quantidade += Math.max(0, homeToNumber(row.quantidade));
         daily.set(date, current);
       }
-
-      const category = homeNormalizeCategory(row.familia) || 'OUTROS';
       if (!category.includes('SEGURO') && !category.includes('PROTECAO') && !category.includes('GARANTIA')) {
         const categoryCurrent = categoryMap.get(category) || { categoria: category, faturamento: 0, quantidade: 0 };
         categoryCurrent.faturamento += homeToNumber(row.total_liquido);
@@ -10049,6 +10074,12 @@ const sales = (startDate: string, endDate: string) => {
       };
 
       store.faturamento += homeToNumber(row.total_liquido);
+      // As parcelas abaixo já estão nas vendas. Seguros têm fonte própria.
+      if (!isInsurance) {
+        store.vendasExecutivas = (store.vendasExecutivas || 0) + homeToNumber(row.total_liquido);
+        if (/^(APARELHOS?|SMARTPHONES?|CELULARES|CELULAR)$/.test(category)) store.aparelhosValor = (store.aparelhosValor || 0) + homeToNumber(row.total_liquido);
+        if (/^SERVI[CÇ]OS?$/.test(category)) store.servicosValor = (store.servicosValor || 0) + homeToNumber(row.total_liquido);
+      } else if (store.vendasExecutivas == null) store.vendasExecutivas = 0;
       store.quantidade += Math.max(0, homeToNumber(row.quantidade));
       homeAddConversionSale(store.conversao, row);
       storesMap.set(loja, store);
@@ -10193,6 +10224,7 @@ const sales = (startDate: string, endDate: string) => {
           // Estes são exatamente os dois campos
           // utilizados pelo novo Ranking de Seguros.
           store.qtdSeguros = qtdSeguros;
+          store.qtdSegurosConfirmada = seguroQtdKpi || insurance.qtd || null;
           store.qtdAparelhosSeguro =
             qtdSmartphones;
 

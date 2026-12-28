@@ -17,7 +17,7 @@ export async function saveInsurance(db: DB, rows: unknown, allowRegression: bool
     if (
       !r ||
       !validDate(r.date) ||
-      !Number.isFinite(r.amount) ||
+      !Number.isFinite(r.amount) || !Number.isSafeInteger(r.quantity??1) ||
       !Number.isSafeInteger(r.source_row) ||
       r.source_row < 2 ||
       ![r.store, r.seller, r.plan, r.status].every(
@@ -46,11 +46,11 @@ export async function saveInsurance(db: DB, rows: unknown, allowRegression: bool
       throw Error('Seguros: arquivo cobre menos dias ou registros.');
     await db.run('DELETE FROM tim_insurance WHERE date BETWEEN ? AND ?', month + '-01', month + '-31');
     const insert = await db.prepare(
-      'INSERT INTO tim_insurance(date,store,seller,source_row,status,plan,amount) VALUES(?,?,?,?,?,?,?)',
+      'INSERT INTO tim_insurance(date,store,seller,source_row,status,plan,amount,quantity) VALUES(?,?,?,?,?,?,?,?)',
     );
     try {
       for (const r of list)
-        await insert.run(r.date, r.store, r.seller, r.source_row, r.status, r.plan, r.amount);
+        await insert.run(r.date, r.store, r.seller, r.source_row, r.status, r.plan, r.amount,r.quantity??1);
     } finally {
       await insert.finalize();
     }

@@ -337,10 +337,86 @@
     padding: 8px;
   }
 }
-.eo-regions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px}
-.eo-regions article{padding:14px 18px;border-top:3px solid #2454bf}
-.eo-regions article:nth-child(3n+2){border-top-color:#f47b25}
-.eo-regions article:nth-child(3n+3){border-top-color:#008e78}
-.eo-regions strong{display:block;margin:5px 0;font-size:18px;font-weight:800}
-.eo-evolution h2{margin-bottom:4px}
-.eo-evolution p{padding:20px 0}
+.eo-regions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 12px;
+}
+.eo-regions article {
+  padding: 14px 18px;
+  border-top: 3px solid #2454bf;
+}
+.eo-regions article:nth-child(3n + 2) {
+  border-top-color: #f47b25;
+}
+.eo-regions article:nth-child(3n + 3) {
+  border-top-color: #008e78;
+}
+.eo-regions strong {
+  display: block;
+  margin: 5px 0;
+  font-size: 18px;
+  font-weight: 800;
+}
+.eo-evolution h2 {
+  margin-bottom: 4px;
+}
+.eo-evolution p {
+  padding: 20px 0;
+}
+
+.eo-page .eo-card dl .eo-line-total {
+  background: var(--light);
+  font-weight: 750;
+  padding: 9px;
+  border-radius: 8px;
+  color: var(--tone);
+}
+.eo-page .eo-card .eo-chart {
+  margin-top: auto;
+}
+.eo-breakdown {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(156px, 1fr));
+  gap: 12px;
+}
+.eo-breakdown strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 16px;
+}
+.eo-page .eo-service-totals {
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+}
+.eo-page .eo-controls {
+  justify-content: flex-start;
+}
+.eo-page .eo-stores table {
+  white-space: nowrap;
+}
+
+@media (min-width: 1150px) {
+  .eo-page .eo-tim-summary {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+.eo-page .eo-tim-summary strong {
+  font-size: clamp(15px, 1.3vw, 21px);
+  overflow-wrap: anywhere;
+}
+.eo-page .eo-tim-summary article {
+  padding: 14px 12px;
+  gap: 9px;
+}
+.eo-page .eo-tim-summary article:nth-child(5) {
+  --tone: #007f74;
+  --light: #e2f8f5;
+}
+.eo-page .eo-tim-summary small {
+  white-space: normal;
+}
+@media (max-width: 1149px) and (min-width: 761px) {
+  .eo-page .eo-tim-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

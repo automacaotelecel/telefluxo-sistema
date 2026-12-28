@@ -82,7 +82,7 @@ function parseResult<T>(result:PromiseSettledResult<T>,name:string):T|Error{
 function snapshotOrEmpty(result:Snapshot|Error):Snapshot{return result instanceof Error?empty(result.message):result;}
 
 export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout}:Props){
-  const [operations,setOperations]=useState(false);
+  const [operations,setOperations]=useState(String(currentUser?.department||"").trim().toUpperCase()==="PERFIL_PRESIDENCIA");
   const today=dayIso();
   const currentMonth=monthInterval(today);
   const [mode,setMode]=useState<'today'|'month'|'custom'>('month');
@@ -189,7 +189,7 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
   const annualNote=annualReady
     ? 'Samsung + TIM + Motorola'
     : `Aguardando: ${annualParts.filter(item=>typeof item.value!=='number'||!Number.isFinite(item.value)).map(item=>item.label).join(', ')}`;
-  const select=(next:'executive_home'|'samsung'|'tim'|'motorola'|'financeiro_diretoria')=>{setMobileOpen(false);setOperations(false);onNavigate(next);};
+  const select=(next:'executive_home'|'samsung'|'tim'|'motorola'|'financeiro_diretoria')=>{setMobileOpen(false);setOperations(financeAllowed);onNavigate(next);};
   return <div className={`exec-shell exec-shell--rufino${sidebarCollapsed?' exec-shell--collapsed':''}`}>
     <aside className={`exec-sidebar${mobileOpen?' show':''}`} aria-label="Menu da Presidência">
       <div className="exec-sidebar-head">
@@ -242,7 +242,7 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
         <div className="exec-topright"><Crown size={15}/> Visão executiva</div>
       </div>
       {view==='motorola'?<MotorolaWorkspace currentUser={currentUser} readonly onBack={()=>select('executive_home')}/>
-      :view==='financeiro_diretoria'?<ContasAPagarDiretoria/>
+      :view==='financeiro_diretoria'?<ContasAPagarDiretoria onHome={()=>select('executive_home')}/>
       :operations&&financeAllowed?<Suspense fallback={<main className="exec-content">Carregando operações…</main>}><ExecutiveOperations key={String(currentUser.id)} userId={String(currentUser.id)} today={today} name={firstName} back={()=>setOperations(false)}/></Suspense>
       :<main className="exec-content">
         <header className="exec-header">
@@ -250,7 +250,7 @@ export default function ExecutiveHomeShell({currentUser,view,onNavigate,onLogout
             <p>Grupo Telecel · Desempenho consolidado das operações</p></div>
           <button className="exec-refresh" type="button" onClick={invalidateExecutive}><RefreshCw size={15}/> Atualizar</button>
         </header>
-        {financeAllowed&&<div className="exec-segment" style={{justifySelf:'start'}}><button type="button" className="active" aria-current="page">Visão geral</button><button type="button" onClick={()=>setOperations(true)}><BarChart3 size={16}/> Operações</button></div>}
+        {financeAllowed&&<div className="exec-segment" style={{justifySelf:'start'}}><button type="button" className="active" aria-current="page">Hoje e intervalo</button><button type="button" onClick={()=>setOperations(true)}><BarChart3 size={16}/> Visão geral</button></div>}
         <div className="exec-toolbar">
           <div className="exec-segment" aria-label="Período de análise">
             <button type="button" className={mode==='today'?'active':''} onClick={()=>setMode('today')}><CalendarDays size={15}/> Hoje</button>

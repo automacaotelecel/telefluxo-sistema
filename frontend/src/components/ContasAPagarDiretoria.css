@@ -445,3 +445,6 @@
 }
 
 @media(min-width:1821px){.tf-fin-root .tf-fin-tabs button{padding-inline:6px;font-size:12px}}
+
+.tf-fin-root .tf-fin-home{align-self:flex-start;min-height:44px;color:#164baa;border-color:#cdd9ed;padding:10px 15px;font-size:13px}
+.tf-fin-root .tf-fin-home:hover,.tf-fin-root .tf-fin-home:focus-visible{background:#edf4ff}

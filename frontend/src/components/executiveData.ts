@@ -21,7 +21,36 @@ export type Service = {
   released: number;
   pending_docs: number;
 };
-type Sales = { month: string; store: string; area: string; amount: number; region?: string; id?: string };
+type InsuranceLine = {
+  month: string;
+  store: string;
+  status: string;
+  records: number;
+  amount: number;
+  last: string;
+};
+export type Refund = {
+  month: string;
+  store: string;
+  price: number;
+  adm: number;
+  rebate: number;
+  last: string;
+};
+type Mix = { month: string; store: string; devices: number; services: number; revenue: number };
+type Sales = {
+  month: string;
+  store: string;
+  area: string;
+  amount: Value;
+  devices?: Value;
+  services?: Value;
+  premium?: Value;
+  policies?: Value;
+  lastPolicy?: string;
+  region?: string;
+  id?: string;
+};
 type Annual = {
   ano: number;
   mes: number;
@@ -30,11 +59,28 @@ type Annual = {
   regiao: string;
   venda_total: number;
   venda_qtd: number;
+  seguro_disponivel: boolean;
+  seguro_total: number;
+  seguro_qtd: number;
+  seguro_ate?: string;
+  seguro_dia?: number | null;
+  aparelhos_valor?: number;
+  servicos_valor?: number;
 };
 type Live = {
-  trend?: { date: string; faturamento: number }[];
+  trend?: { date: string; faturamento: number; vendasExecutivas?: number }[];
   kpis: { faturamentoMes: number; tendenciaMes: number };
-  stores: { loja: string; cnpj: string; regiao: string; faturamento: number }[];
+  stores: {
+    loja: string;
+    cnpj: string;
+    regiao: string;
+    faturamento: number;
+    vendasExecutivas?: number;
+    aparelhosValor?: number;
+    servicosValor?: number;
+    seguros?: number;
+    qtdSegurosConfirmada?: number;
+  }[];
 };
 export const pad = (v: number) => String(v).padStart(2, '0');
 export const months = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
@@ -69,7 +115,20 @@ function rollup(rows: Sales[], period: string, monthly: Value, annual: Value) {
   const series = Array.from({ length: m }, (_, i) => {
     const key = '-' + pad(i + 1);
     const total = (y: number) => sum(rows.filter((r) => r.month === y + key).map((r) => r.amount));
-    return { name: months[i], now: total(year), before: total(year - 1) };
+    const lines = rows.filter((r) => r.month === year + key);
+    const sold = lines.filter((r) => r.amount != null);
+    return {
+      name: months[i],
+      now: total(year),
+      before: total(year - 1),
+      premium: sum(lines.map((r) => r.premium ?? null)),
+      policies: lines.some((r) => r.premium != null && r.policies == null)
+        ? null
+        : sum(lines.map((r) => r.policies ?? null)),
+      devices: sold.some((r) => r.devices == null) ? null : sum(sold.map((r) => r.devices ?? null)),
+      services: sold.some((r) => r.services == null) ? null : sum(sold.map((r) => r.services ?? null)),
+      lastPolicy: lines.reduce((a, r) => ((r.lastPolicy || '') > a ? r.lastPolicy! : a), ''),
+    };
   });
   const month = series[m - 1].now,
     ytd = sum(series.map((r) => r.now)),
@@ -117,12 +176,12 @@ function network(
     groups.get(key)!.push(r);
   }
   const stores = Array.from(groups, ([id, lines]) => {
-    const latest = lines.reduce((a, b) => (a.month > b.month ? a : b));
+    const latest = lines.reduce((a, b) => (b.area === '—' && a.area !== '—' ? a : a.month > b.month ? a : b));
     return { id, store: latest.store, area: latest.area, ...rollup(lines, period, multiplier, annual) };
-  }).filter((s) => s.ytd != null);
+  }).filter((s) => s.ytd != null || s.series.some((m) => m.premium != null));
   const areas = new Map<string, Sales[]>();
   for (const r of rows) {
-    if (!r.month.startsWith(period.slice(0, 4))) continue;
+    if (!r.month.startsWith(period.slice(0, 4)) || r.amount == null) continue;
     const name = r.region || r.area;
     if (!areas.has(name)) areas.set(name, []);
     areas.get(name)!.push(r);
@@ -131,7 +190,16 @@ function network(
     name,
     ...rollup(group, period, multiplier, annual),
   })).sort((a, b) => (b.month || 0) - (a.month || 0));
-  return { brand, stores, regions, ...totals, note, partial: totals.coverage !== +period.slice(-2) };
+  return {
+    brand,
+    stores,
+    regions,
+    ...totals,
+    note,
+    monthComplete: totals.month != null,
+    yearComplete: totals.coverage === +period.slice(-2),
+    partial: totals.coverage !== +period.slice(-2),
+  };
 }
 export type Operation = ReturnType<typeof network>;
 async function get<T>(url: string, signal: AbortSignal): Promise<T> {
@@ -145,8 +213,10 @@ export async function loadOperations(userId: string, today: string, period: stri
     current = period === today.slice(0, 7),
     to = current ? today : monthEnd(period);
   const q = new URLSearchParams({ userId, yearA: previous, yearB: year, month: '0' });
-  const manual = (start: string) =>
-    motorolaFetch<MotorolaSummary>('summary?startDate=' + start + '&endDate=' + to, { signal });
+  const manual = (start: string, level: string) =>
+    motorolaFetch<MotorolaSummary>('summary?startDate=' + start + '&endDate=' + to + '&level=' + level, {
+      signal,
+    });
   const results = await Promise.allSettled([
     get<{ data: Annual[] }>('/anuais/lojas_compare?' + q, signal),
     get<Live>(
@@ -155,9 +225,19 @@ export async function loadOperations(userId: string, today: string, period: stri
     ),
     timGet<AnnualResult>('annual/summary?year=' + year + '&previous=' + previous, signal),
     timGet<{ rows: Service[] }>('services/summary?to=' + to, signal),
-    manual(period + '-01'),
-    manual(year + '-01-01'),
+    manual(period + '-01', 'month'),
+    manual(year + '-01-01', 'year'),
     getMonths(year),
+    timGet<{
+      insurance: InsuranceLine[];
+      mix: Mix[];
+      refunds: Refund[];
+      daySale: Value;
+      dayCommission: Value;
+      dayRefund: Value;
+    }>('executive/insurance?to=' + to, signal),
+    motorolaFetch<{ rows: { month: string; amount: number }[] }>('canvass?year=' + year, { signal }),
+    manual(to, 'day'),
   ] as const);
   const read = <T>(result: PromiseSettledResult<T>) => (result.status === 'fulfilled' ? result.value : null);
   const history = read(results[0]),
@@ -178,11 +258,14 @@ export async function loadOperations(userId: string, today: string, period: stri
             'Mês Motorola',
             'Ano Motorola',
             'Histórico Motorola',
+            'Seguros e composição TIM',
+            'CANVASS',
+            'Dia Motorola',
           ][i],
         ]
       : [],
   );
-  function line(month: string, name: string, area: string, id: string, amount: number) {
+  function line(month: string, name: string, area: string, id: string, amount: Value): Sales {
     const store =
       norm(name)
         .replace(/^SAMSUNG\s+/, '')
@@ -193,7 +276,7 @@ export async function loadOperations(userId: string, today: string, period: stri
       area: state(area, store),
       region: norm(area) === 'NORDESTE' ? 'Nordeste' : state(area, store),
       id: String(id || '').replace(/\D/g, ''),
-      amount: Number(amount),
+      amount: amount == null ? null : Number(amount),
     };
   }
   const validSales = (history?.data || []).filter(
@@ -204,10 +287,44 @@ export async function loadOperations(userId: string, today: string, period: stri
     Number.isFinite(live?.kpis?.faturamentoMes) &&
     (live.kpis.faturamentoMes !== 0 || !!live.trend?.length) &&
     (current || !validSales.some((r) => r.ano + '-' + pad(r.mes) === period));
-  const sales = validSales
-    .map((r) => line(r.ano + '-' + pad(+r.mes), r.loja, r.regiao, r.cnpj_empresa, r.venda_total))
+  const sales: Sales[] = validSales
+    .map((r) => ({
+      ...line(r.ano + '-' + pad(+r.mes), r.loja, r.regiao, r.cnpj_empresa, r.venda_total),
+      devices: r.aparelhos_valor ?? null,
+      services: r.servicos_valor ?? null,
+    }))
     .filter((r) => r.month <= period && (!fresh || r.month !== period));
-  if (fresh) for (const r of live!.stores) sales.push(line(period, r.loja, r.regiao, r.cnpj, r.faturamento));
+  const policies: Sales[] = (history?.data || [])
+    .filter((r) => +r.ano === +year && r.mes <= +period.slice(-2) && r.seguro_disponivel)
+    .map((r) => ({
+      ...line(r.ano + '-' + pad(+r.mes), r.loja, r.regiao, r.cnpj_empresa, null),
+      premium: r.seguro_total,
+      policies: r.seguro_qtd,
+      lastPolicy: r.seguro_ate || '',
+    }));
+  if (fresh)
+    for (const r of live!.stores) {
+      const sale = line(period, r.loja, r.regiao, r.cnpj, r.vendasExecutivas ?? r.faturamento);
+      sales.push({
+        ...sale,
+        devices: r.vendasExecutivas == null ? null : (r.aparelhosValor ?? 0),
+        services: r.vendasExecutivas == null ? null : (r.servicosValor ?? 0),
+      });
+      // Um único prêmio por loja/competência. Prioridade ao KPI vigente, com histórico como alternativa.
+      if (current && Number.isFinite(r.seguros) && r.seguros !== 0) {
+        const index = policies.findIndex(
+          (x) => x.month === period && ((x.id && x.id === sale.id) || x.store === sale.store),
+        );
+        const policy = {
+          ...sale,
+          amount: null,
+          premium: r.seguros!,
+          policies: r.qtdSegurosConfirmada ?? policies[index]?.policies ?? null,
+        };
+        if (index < 0) policies.push(policy);
+        else policies[index] = policy;
+      }
+    }
   const complete =
     new Set(sales.filter((r) => r.month.startsWith(year)).map((r) => r.month)).size === +period.slice(-2);
   const sm = !current
@@ -219,7 +336,7 @@ export async function loadOperations(userId: string, today: string, period: stri
         : factor(to);
   const samsung = network(
     'Samsung',
-    sales,
+    [...sales, ...policies],
     period,
     sm,
     current && fresh && complete ? days(year + '-12-31') / days(to) : null,
@@ -229,15 +346,59 @@ export async function loadOperations(userId: string, today: string, period: stri
         ? 'Histórico mensal · sem atualização diária'
         : 'Vendas por loja',
   );
-  const tr = (tim ? [...tim.previous.rows, ...tim.current.rows] : [])
-    .filter((r) => r.month <= period)
-    .map((r) => ({
+  const extra = read(results[7]);
+  if (extra && !extra.refunds) warnings.push('Atualize o backend TIM para carregar reembolsos');
+  const canvas = read(results[8]);
+  const canvass = canvas ? (canvas.rows.find((r) => r.month === period)?.amount ?? 0) : null;
+  const motoDay = read(results[9])?.revenue ?? null;
+  const samsungPremiumDay = sum(
+    (history?.data || [])
+      .filter((r) => +r.ano === +year && +r.mes === +period.slice(-2))
+      .map((r) => r.seguro_dia ?? null),
+  );
+
+  const dimensions = new Map<string, string>();
+  const tr: Sales[] = [];
+  const grouped = new Map<string, Sales>();
+  for (const r of tim ? [...tim.previous.rows, ...tim.current.rows] : []) {
+    if (r.month > period) continue;
+    const store = storeName(r.store),
+      area = state(r.area, store),
+      key = JSON.stringify([r.month, store]);
+    const old = grouped.get(key);
+    dimensions.set(store, area);
+    grouped.set(key, {
       month: r.month,
-      store: storeName(r.store),
-      area: state(r.area, r.store),
-      amount: r.revenue,
+      store,
+      area,
+      amount: sum([old?.amount ?? null, r.revenue]),
       region: r.region && r.region !== r.area ? r.area + ' · ' + r.region : r.area,
-    }));
+    });
+  }
+  const mixIndex = new Map((extra?.mix || []).map((x) => [JSON.stringify([x.month, storeName(x.store)]), x]));
+  for (const [key, r] of grouped) {
+    const parts = mixIndex.get(key);
+    if (parts && r.amount != null && Math.abs(r.amount - parts.revenue) < 0.009) {
+      r.devices = parts.devices;
+      r.services = parts.services;
+    }
+    tr.push(r);
+  }
+  const insurance = (extra?.insurance || []).filter(
+    (r) => !/(CANCEL|ESTORN|ANUL|RECUS|REJEIT|PENDENT|INATIV|SEM STATUS)/.test(norm(r.status)),
+  );
+  for (const r of insurance) {
+    const store = storeName(r.store);
+    tr.push({
+      month: r.month,
+      store,
+      area: dimensions.get(store) || '—',
+      amount: null,
+      premium: r.amount,
+      policies: r.records,
+      lastPolicy: r.last,
+    });
+  }
   const last = tim?.current.months.find((r) => r.month === period)?.last_date;
   const proj =
     current && tim && last && last <= to && tim.current.months.every((m) => m.month <= period)
@@ -257,6 +418,12 @@ export async function loadOperations(userId: string, today: string, period: stri
     .map((r) => ({ month: r.month, store: 'Motorola', area: 'Sem divisão regional', amount: r.amount }));
   if (mo?.revenue != null)
     manualSales.push({ month: period, store: 'Motorola', area: 'Sem divisão regional', amount: mo.revenue });
+  if (results[6].status === 'fulfilled')
+    for (let i = 1; i < +period.slice(-2); i++) {
+      const key = year + '-' + pad(i);
+      if (!manualSales.some((r) => r.month === key))
+        manualSales.push({ month: key, store: 'Motorola', area: 'Sem divisão regional', amount: 0 });
+    }
   const moto = network(
     'Motorola',
     manualSales,
@@ -277,9 +444,11 @@ export async function loadOperations(userId: string, today: string, period: stri
       .every((r) => r.asOf === monthEnd(r.month));
   const useAnnual = ya?.revenue != null && (ya.complete || !completeMonths);
   if (useAnnual) moto.ytd = ya!.revenue;
-  const fullYear = useAnnual ? ya?.complete : completeMonths;
+  const fullYear = !!ya?.complete;
+  moto.monthComplete = !!mo?.complete;
+  moto.yearComplete = !!fullYear;
   moto.partial = !fullYear || !mo?.complete;
-  if (!useAnnual && moto.ytd != null) moto.note += ' · Soma de ' + moto.coverage + ' meses';
+  if (!ya) moto.ytd = null;
   if (
     useAnnual &&
     (!ya?.complete || Math.abs((sum(moto.series.map((x) => x.now)) || 0) - (moto.ytd || 0)) > 0.01)
@@ -289,6 +458,80 @@ export async function loadOperations(userId: string, today: string, period: stri
   if (!mo?.complete) moto.yearDelta = null;
   const samsungDays = (live?.trend || [])
     .filter((d) => d.date.startsWith(period) && d.date <= to)
-    .map((d) => ({ day: d.date, amount: d.faturamento }));
-  return { ops: [samsung, t, moto], services: services?.rows || [], warnings, samsungDays, to };
+    .map((d) => ({ day: d.date, amount: d.vendasExecutivas ?? d.faturamento }));
+  return {
+    refunds: extra?.refunds || [],
+    canvass,
+    annualCanvass: canvas?.rows ?? null,
+    loadedAt: Date.now(),
+    timLast: last,
+    day: {
+      samsung: samsungDays.find((r) => r.day === to)?.amount ?? null,
+      tim: extra?.daySale ?? null,
+      moto: motoDay,
+      insurance: samsungPremiumDay,
+      commission: extra?.dayCommission ?? null,
+      refund: extra?.dayRefund ?? null,
+    },
+    ops: [samsung, t, moto],
+    services: services?.rows || [],
+    warnings,
+    samsungDays,
+    to,
+    excluded: (extra?.insurance || []).filter((r) => !insurance.includes(r)),
+  };
+}
+
+export type Mode = 'month' | 'ytd' | 'year';
+export function figures(source: ReturnType<typeof rollup>, mode: Mode, to: string, today: string) {
+  const one = mode === 'month';
+  const points = one ? source.series.slice(-1) : source.series;
+  const current = to === today;
+  const revenue = one ? source.month : source.ytd;
+  const projection = !current
+    ? null
+    : one
+      ? source.forecast
+      : source.coverage === points.length || ('yearComplete' in source && source.yearComplete)
+        ? source.yearForecast
+        : null;
+  const premium = sum(points.map((x) => x.premium));
+  const policyCount = points.some((p) => p.premium != null && p.policies == null)
+    ? null
+    : sum(points.map((x) => x.policies));
+  const total =
+    revenue == null || points.some((p) => p.premium == null || p.now == null)
+      ? null
+      : sum([revenue, premium]);
+  const valid = points.filter((p) => p.premium != null).length;
+  const complete = valid === points.length;
+  const insuranceTrend =
+    complete && current
+      ? scale(premium, one ? factor(to) : days(to.slice(0, 4) + '-12-31') / days(to))
+      : null;
+  const withInsurance =
+    total != null && projection != null && insuranceTrend != null ? sum([projection, insuranceTrend]) : null;
+  const salesMonths = points.filter((p) => p.now != null).length;
+  const value = (field: 'devices' | 'services') =>
+    points.some((p) => p.now != null && p[field] == null) ? null : sum(points.map((p) => p[field]));
+  return {
+    revenue,
+    premium,
+    policyCount,
+    total,
+    insuranceTrend,
+    projection,
+    withInsurance,
+    valid,
+    complete,
+    salesMonths,
+    expected: points.length,
+    devices: value('devices'),
+    services: value('services'),
+    growth: one ? source.delta : source.yearDelta,
+    last: points
+      .map((p) => p.lastPolicy)
+      .sort()
+      .slice(-1)[0],
+  };
 }

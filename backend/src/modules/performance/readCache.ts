@@ -44,8 +44,8 @@ export class ReadCache {
   }
 }
 
-export const samsungReadCache = new ReadCache(45000);
-export const timReadCache = new ReadCache(45000);
+export const samsungReadCache = new ReadCache(300000);
+export const timReadCache = new ReadCache(300000);
 
 /** Middleware instalado antes das rotas. Cargas e alterações de permissões invalidam o cache.
  * Invalida inclusive em falhas, pois uma rota legada pode ter gravado parte da carga. */

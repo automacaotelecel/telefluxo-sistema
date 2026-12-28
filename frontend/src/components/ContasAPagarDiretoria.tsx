@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   AlertCircle,
   AlertTriangle,
   CalendarDays,
@@ -107,7 +108,7 @@ function Empty({ text = 'Nenhum registro para os filtros selecionados.' }: { tex
     </div>
   );
 }
-export default function ContasAPagarDiretoria() {
+export default function ContasAPagarDiretoria({ onHome }: { onHome?: () => void }) {
   const [tab, setTab] = useState<Tab>('overview');
   const [meta, setMeta] = useState<FinanceMeta | null>(null);
   const [error, setError] = useState('');
@@ -206,6 +207,11 @@ export default function ContasAPagarDiretoria() {
   );
   return (
     <div className={'tf-fin-root' + (tab === 'overview' ? ' tf-fin-overview' : '')}>
+      {onHome && (
+        <button className="tf-fin-refresh tf-fin-home" type="button" onClick={onHome}>
+          <ArrowLeft size={18} aria-hidden="true" /> Voltar ao painel principal
+        </button>
+      )}
       <header className="tf-fin-heading">
         <div>
           <span className="tf-fin-eyebrow">GRUPO TELECEL · DIRETORIA</span>

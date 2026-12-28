@@ -1,69 +1,63 @@
 import { cached, invalidateExecutive, useExecutiveRevision } from './executiveCache';
 import ExecutiveEvolution from './ExecutiveEvolution';
 import { useEffect, useState } from 'react';
+import { ArrowLeft, CalendarDays, ChartNoAxesCombined, RefreshCw, TrendingUp, Wallet } from 'lucide-react';
 import {
-  ArrowLeft,
-  ArrowRight,
-  BarChart3,
-  CalendarDays,
-  ChartNoAxesCombined,
-  RefreshCw,
-  TrendingUp,
-  Wallet,
-} from 'lucide-react';
-import { brands, loadOperations, months, sum, type Brand, type Operation, type Value } from './executiveData';
-import { count, money, pct } from './tim/timApi';
-import ExecutiveStores, { serviceTotals } from './ExecutiveStores';
+  figures,
+  pad,
+  type Mode,
+  brands,
+  loadOperations,
+  months,
+  sum,
+  type Brand,
+  type Value,
+} from './executiveData';
+import { dateBR, count, money, pct } from './tim/timApi';
+import ExecutiveStores, { withServices, serviceTotals } from './ExecutiveStores';
 import './ExecutiveOperations.css';
 
-function Chart({ op, year }: { op: Operation; year: number }) {
-  const points = op.series.slice(-6);
-  const max = Math.max(1, ...points.flatMap((p) => [p.before || 0, p.now || 0]));
-  return (
-    <div className="eo-chart">
-      <div className="eo-flex">
-        <b>Evolução mensal</b>
-        <small>
-          ● {year - 1}　<span>● {year}</span>
-        </small>
-      </div>
-      <div className="eo-bars">
-        {points.map((p) => (
-          <div
-            key={p.name}
-            title={p.name + ' ' + (year - 1) + ' · ' + money(p.before) + ' / ' + year + ' · ' + money(p.now)}
-          >
-            <div>
-              {[p.before, p.now].map((v, i) => (
-                <i key={i} style={{ height: (Math.max(0, v || 0) / max) * 100 + '%' }} />
-              ))}
-            </div>
-            {p.name}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
+import RufinoHome, { servicesFor, serviceProjection } from './RufinoHome';
 function delta(v: Value) {
   return <b className={v == null || !v ? '' : v > 0 ? 'eo-up' : 'eo-down'}>{pct(v)}</b>;
 }
 type Props = { userId: string; today: string; name: string; back: () => void };
 type Data = Awaited<ReturnType<typeof loadOperations>>;
-export default function ExecutiveOperations({ userId, today, name, back }: Props) {
-  const [period, setPeriod] = useState(today.slice(0, 7)),
+export default function ExecutiveOperations({ userId, today, name }: Props) {
+  const [mode, setMode] = useState<Mode>('month'),
+    [year, setYear] = useState(+today.slice(0, 4)),
+    [month, setMonth] = useState(+today.slice(5, 7)),
+    maxYear = +today.slice(0, 4),
+    limit = year === maxYear ? +today.slice(5, 7) : 12,
+    m = mode === 'year' ? limit : Math.min(limit, month),
+    period = year + '-' + pad(m),
     revision = useExecutiveRevision(),
+    [active, setActive] = useState<Brand>('Samsung'),
     [brand, select] = useState<Brand | null>(null),
     [service, showService] = useState(false);
   const [data, setData] = useState<Data | null>(null),
     [error, setError] = useState(false);
-  const year = +period.slice(0, 4),
-    m = +period.slice(-2),
-    month = months[m - 1] + ' / ' + year;
+  const [live, setLive] = useState<Data | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     setData((old) => (old?.to.slice(0, 7) === period ? old : null));
     setError(false);
+    if (period !== today.slice(0, 7))
+      cached(
+        userId,
+        'operations-' + today + '-' + today.slice(0, 7),
+        () => loadOperations(userId, today, today.slice(0, 7), AbortSignal.timeout(60000)),
+        (d) => !d.warnings.length,
+      )
+        .then((d) => {
+          if (!controller.signal.aborted) setLive(d);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setLive(null);
+            setError(true);
+          }
+        });
     cached(
       userId,
       'operations-' + today + '-' + period,
@@ -71,7 +65,10 @@ export default function ExecutiveOperations({ userId, today, name, back }: Props
       (d) => !d.warnings.length,
     )
       .then((d) => {
-        if (!controller.signal.aborted) setData(d);
+        if (!controller.signal.aborted) {
+          setData(d);
+          if (period === today.slice(0, 7)) setLive(d);
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) {
@@ -82,24 +79,160 @@ export default function ExecutiveOperations({ userId, today, name, back }: Props
     return () => controller.abort();
   }, [period, revision, userId, today]);
   function go(b: Brand | null, services = false) {
+    if (b) setActive(b);
     select(b);
     showService(services);
     document.querySelector('.eo-page')?.scrollIntoView({ block: 'start' });
   }
-  const ops = data?.ops || [],
+  const ready = data?.to.slice(0, 7) === period ? data : null;
+  const ops = ready?.ops || [],
     op = ops.find((o) => o.brand === brand);
   const rows = op ? [op] : ops,
-    services = data?.services || [],
-    s = serviceTotals(services.filter((r) => r.month === period));
+    services = (ready?.services || []).filter((r) =>
+      mode === 'month' ? r.month === period : r.month >= year + '-01' && r.month <= period,
+    ),
+    s = serviceTotals(services);
+  const overview = !brand,
+    current = period === today.slice(0, 7),
+    to = ready?.to || today;
+  const measured = rows.map((o) => ({
+    ...figures(o, mode, to, today),
+    brand: o.brand,
+    partial: mode === 'month' ? !o.monthComplete : !o.yearComplete,
+  }));
+  const targets = measured.filter((r) => r.brand !== 'Motorola');
+  const total = sum(measured.map((r) => r.revenue));
+  const insured = sum(targets.map((r) => r.premium));
+  const salesOK = measured.every((r) => r.revenue != null && !r.partial);
+  const ok = salesOK && targets.every((r) => r.total != null);
+  const pending = measured.flatMap((r) => [
+    ...(r.partial ? [r.brand + ' · vendas'] : []),
+    ...(r.brand !== 'Motorola' && !r.complete ? [r.brand + ' · seguros'] : []),
+  ]);
+  const info = ready ? servicesFor(ready, mode) : null;
+  const projection = ready ? serviceProjection(ready, mode, today) : null;
+  const commissionPartial = info?.partial ?? true;
   const metrics = [
-    ['Faturamento do mês', 'month', Wallet],
-    ['Tendência do mês', 'forecast', TrendingUp],
-    ['Acumulado do ano', 'ytd', CalendarDays],
-    ['Tendência do ano', 'yearForecast', ChartNoAxesCombined],
+    ['Faturamento', total, salesOK ? 'Todas as vendas' : 'Dados parciais', Wallet],
+    [
+      'Seguros',
+      insured,
+      targets.length
+        ? count(targets.some((r) => r.policyCount == null) ? null : sum(targets.map((r) => r.policyCount))) +
+          ' seguros' +
+          (targets.some((r) => !r.complete) ? ' · parcial' : '')
+        : 'Sem base de seguros',
+      CalendarDays,
+    ],
+    [
+      'Total',
+      ok ? sum([total, insured]) : null,
+      ok
+        ? brand === 'Motorola'
+          ? 'Somente vendas manuais'
+          : 'Faturamento + Seguros'
+        : 'Cobertura incompleta',
+      ChartNoAxesCombined,
+    ],
+    current
+      ? ([
+          'Tendência de vendas',
+          salesOK && measured.every((r) => r.projection != null)
+            ? sum(measured.map((r) => r.projection))
+            : null,
+          mode === 'month' ? 'Projeção do mês' : 'Projeção do ano',
+          TrendingUp,
+        ] as const)
+      : ([
+          'Aparelhos',
+          targets.length && targets.every((r) => r.devices != null)
+            ? sum(targets.map((r) => r.devices))
+            : null,
+          overview ? 'Samsung e TIM' : 'Dentro do faturamento',
+          TrendingUp,
+        ] as const),
   ] as const;
-  const overview = !brand;
-  const total = sum(ops.map((o) => o.month));
-  const current = period === today.slice(0, 7);
+  const salesWithServices = (revenue: Value) => withServices(revenue, info?.value ?? null);
+  const timMetrics = [
+    metrics[0],
+    [
+      'Serviços TIM',
+      info?.value ?? null,
+      commissionPartial ? 'Parcial · confira as datas' : 'Comissões + reembolsos',
+      TrendingUp,
+    ],
+    [
+      'Faturamento + Serviços',
+      salesWithServices(total),
+      info?.value == null
+        ? 'Serviços indisponíveis'
+        : !salesOK || commissionPartial
+          ? 'Parcial · valores disponíveis'
+          : 'Vendas + serviços',
+      ChartNoAxesCombined,
+    ],
+    [
+      'Seguros TIM',
+      insured,
+      insured == null
+        ? 'Sem dados no período'
+        : count(measured[0]?.policyCount) +
+          (measured[0]?.policyCount === 1 ? ' seguro' : ' seguros') +
+          (measured[0]?.complete ? '' : ' · parcial'),
+      CalendarDays,
+    ],
+    ['Faturamento + Seguros', metrics[2][1], ok ? 'Total · sem comissões' : 'Cobertura incompleta', Wallet],
+  ] as const;
+  const excluded = (ready?.excluded || []).filter((r) => mode !== 'month' || r.month === period);
+  const excludedCount = excluded.reduce((a, r) => a + r.records, 0);
+  const range = dateBR((mode === 'month' ? period : year + '-01') + '-01') + ' a ' + dateBR(to);
+  const filters = (
+    <>
+      {' '}
+      <div className="exec-segment">
+        {(['month', 'ytd', 'year'] as const).map((key, i) => (
+          <button
+            key={key}
+            className={mode === key ? 'active' : ''}
+            aria-pressed={mode === key}
+            onClick={() => setMode(key)}
+          >
+            {['Mês', 'Acumulado', 'Ano'][i]}
+          </button>
+        ))}
+      </div>
+      {mode !== 'year' && (
+        <select aria-label="Mês de referência" value={m} onChange={(e) => setMonth(+e.target.value)}>
+          {months.slice(0, limit).map((v, i) => (
+            <option key={v} value={i + 1}>
+              {mode === 'ytd' ? 'Até ' : ''}
+              {v}
+            </option>
+          ))}
+        </select>
+      )}
+      <select aria-label="Ano de referência" value={year} onChange={(e) => setYear(+e.target.value)}>
+        {Array.from({ length: maxYear - 2024 }, (_, i) => (
+          <option key={i}>{maxYear - i}</option>
+        ))}
+      </select>
+    </>
+  );
+  if (overview)
+    return (
+      <RufinoHome
+        active={active}
+        setActive={setActive}
+        data={ready}
+        live={current ? ready : live}
+        name={name}
+        filters={filters}
+        today={today}
+        mode={mode}
+        go={go}
+        error={error}
+      />
+    );
   return (
     <main className="exec-content eo-page">
       <header className="exec-header">
@@ -107,21 +240,11 @@ export default function ExecutiveOperations({ userId, today, name, back }: Props
           <span className="exec-eyebrow">Grupo Telecel · Diretoria</span>
           <h1>{brand || 'Olá, ' + name + '.'}</h1>
           <p>
-            {op ? op.note : 'Desempenho das operações'} · {month} · Acumulado de janeiro a{' '}
-            {months[m - 1].toLowerCase()}
+            {service ? 'Serviços e seguros' : op ? op.note : 'Resumo das operações'} {ready && ' · ' + range}
           </p>
         </div>
         <div className="eo-controls">
-          <select aria-label="Mês de referência" value={period} onChange={(e) => setPeriod(e.target.value)}>
-            {Array.from({ length: (+today.slice(0, 4) - 2025) * 12 + +today.slice(5, 7) }, (_, i) => {
-              const d = new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7) - 1 - i, 1));
-              return (
-                <option key={i} value={d.toISOString().slice(0, 7)}>
-                  {months[d.getUTCMonth()]} / {d.getUTCFullYear()}
-                </option>
-              );
-            })}
-          </select>
+          {filters}
           <button className="exec-refresh" onClick={invalidateExecutive}>
             <RefreshCw size={15} /> Atualizar
           </button>
@@ -129,25 +252,16 @@ export default function ExecutiveOperations({ userId, today, name, back }: Props
       </header>
       <div className="eo-flex">
         <div className="exec-segment">
-          {overview ? (
-            <>
-              <button onClick={back}>Visão geral</button>
-              <button className="active" aria-current="page">
-                <BarChart3 size={16} /> Operações
+          <>
+            <button onClick={() => go(null)}>
+              <ArrowLeft size={15} /> Operações
+            </button>
+            {brands.map((b) => (
+              <button key={b} className={brand === b ? 'active' : ''} onClick={() => go(b)}>
+                {b}
               </button>
-            </>
-          ) : (
-            <>
-              <button onClick={() => go(null)}>
-                <ArrowLeft size={15} /> Operações
-              </button>
-              {brands.map((b) => (
-                <button key={b} className={brand === b ? 'active' : ''} onClick={() => go(b)}>
-                  {b}
-                </button>
-              ))}
-            </>
-          )}
+            ))}
+          </>
         </div>
         {brand === 'TIM' && (
           <div className="exec-segment">
@@ -155,12 +269,12 @@ export default function ExecutiveOperations({ userId, today, name, back }: Props
               Faturamento
             </button>
             <button className={service ? 'active' : ''} onClick={() => showService(true)}>
-              Serviços · {count(s.records)} no mês
+              Serviços e seguros
             </button>
           </div>
         )}
       </div>
-      {!data ? (
+      {!ready || !data ? (
         <div role="status" className="eo-box">
           {error ? 'Falha ao carregar as operações. Clique em Atualizar.' : 'Carregando operações…'}
         </div>
@@ -169,38 +283,99 @@ export default function ExecutiveOperations({ userId, today, name, back }: Props
           {data.warnings.length > 0 && (
             <p role="alert">Consulta indisponível — {data.warnings.join(' · ')}. Tente atualizar.</p>
           )}
-          {!service && (
-            <div className="eo-metrics">
-              {metrics.map(([title, key, Icon]) => {
-                const available = rows.filter((o) => o[key] != null);
-                const partial =
-                  available.length !== rows.length ||
-                  available.some((o) => o.partial && (key === 'ytd' || o.brand === 'Motorola'));
-                return (
-                  <article className="eo-box" key={key}>
-                    <Icon size={19} />
-                    <div>
-                      <small>{!current && key === 'forecast' ? 'Fechamento do mês' : title}</small>
-                      <strong>{money(sum(available.map((o) => o[key])))}</strong>
-                      <small>
-                        {!available.length
-                          ? 'Indisponível'
-                          : (partial ? 'Parcial · ' : '') +
-                            (overview
-                              ? available.length + ' de 3 operações'
-                              : key === 'ytd' && brand !== 'Motorola'
-                                ? op?.coverage + ' de ' + m + ' meses'
-                                : month)}
-                      </small>
-                    </div>
-                  </article>
-                );
-              })}
+          {
+            <div className={brand === 'TIM' ? 'eo-metrics eo-tim-summary' : 'eo-metrics'}>
+              {(brand === 'TIM' ? timMetrics : metrics).map(([title, value, caption, Icon]) => (
+                <article className="eo-box" key={title}>
+                  <Icon size={19} />
+                  <div>
+                    <small>{title}</small>
+                    <strong>{money(value)}</strong>
+                    <small>{caption}</small>
+                  </div>
+                </article>
+              ))}
+            </div>
+          }
+          {brand === 'TIM' && info && (
+            <>
+              <div className="eo-box eo-breakdown">
+                {(
+                  [
+                    ['Comissões', info.commission],
+                    ['Price Oferta', info.price],
+                    ['ADM', info.adm],
+                    ['Rebate', info.rebate],
+                    ...(current && mode === 'month'
+                      ? [
+                          ['CANVASS', data.canvass],
+                          ['Tendência com serviços', projection],
+                        ]
+                      : []),
+                  ] as [string, Value][]
+                ).map(([k, v]) => (
+                  <div key={k}>
+                    <small>{k}</small>
+                    <strong>{money(v)}</strong>
+                  </div>
+                ))}
+              </div>
+              <small>
+                Últimos registros · Vendas {data.timLast ? dateBR(data.timLast) : '—'} · Comissões{' '}
+                {info.lastFee ? dateBR(info.lastFee) : '—'} · Reembolsos{' '}
+                {info.lastRef ? dateBR(info.lastRef) : '—'} · Seguros{' '}
+                {measured[0].last ? dateBR(measured[0].last) : '—'}.{' '}
+                {current &&
+                  mode === 'month' &&
+                  (projection == null
+                    ? 'Tendência com serviços aguarda fontes com o mesmo corte e consulta do CANVASS.'
+                    : 'CANVASS somado uma vez na tendência com serviços.')}{' '}
+                {excludedCount > 0 && count(excludedCount) + ' seguros excluídos pelo status.'}
+              </small>
+            </>
+          )}
+          {!service && brand !== 'TIM' && !ok && pending.length > 0 && (
+            <small role="status">Total indisponível. Confira a cobertura de {pending.join(' / ')}.</small>
+          )}
+          {op && !service && brand !== 'Motorola' && (
+            <div className="eo-box eo-breakdown">
+              <div>
+                <small>Aparelhos</small>
+                <strong>{money(measured[0].devices)}</strong>
+              </div>
+              {brand === 'TIM' ? (
+                <div>
+                  <small>{current ? 'Tendência de vendas' : 'Ativações'}</small>
+                  <strong>{current ? money(measured[0].projection) : count(s.records)}</strong>
+                </div>
+              ) : (
+                <div>
+                  <small>Serviços faturados</small>
+                  <strong>{money(measured[0].services)}</strong>
+                </div>
+              )}
+              {current && (
+                <>
+                  <div>
+                    <small>Tendência de seguros</small>
+                    <strong>{money(measured[0].insuranceTrend)}</strong>
+                  </div>
+                  <div>
+                    <small>Tendência com seguros</small>
+                    <strong>{money(measured[0].withInsurance)}</strong>
+                  </div>
+                </>
+              )}
+              <div>
+                <small>Variação de vendas vs. {year - 1}</small>
+                <strong>{delta(measured[0].growth)}</strong>
+              </div>
             </div>
           )}
           {op && !service && (
             <ExecutiveEvolution
-              key={op.brand + period}
+              accumulated={mode !== 'month'}
+              key={op.brand + mode + period}
               user={userId}
               op={op}
               to={data.to}
@@ -208,64 +383,7 @@ export default function ExecutiveOperations({ userId, today, name, back }: Props
               revision={revision}
             />
           )}
-          {overview ? (
-            <div className="eo-cards">
-              {ops.map((o) => {
-                const share = total && o.month != null ? (o.month / total) * 100 : null;
-                return (
-                  <article className="eo-box eo-card" key={o.brand}>
-                    <div className="eo-flex">
-                      <h2>{o.brand}</h2>
-                      <small>
-                        {o.brand === 'Motorola'
-                          ? 'Manual'
-                          : count(o.stores.length) + (o.stores.length === 1 ? ' loja' : ' lojas')}
-                      </small>
-                    </div>
-                    <div className="eo-flex">
-                      <small>Participação no mês</small>
-                      <b>{share == null ? '—' : share.toFixed(1).replace('.', ',') + '%'}</b>
-                    </div>
-                    <progress max="100" value={Math.max(0, share || 0)} />
-                    <dl>
-                      {[
-                        ['Vendas no mês', money(o.month)],
-                        [current ? 'Tendência mensal' : 'Fechamento do mês', money(o.forecast)],
-                        ['Variação mensal', delta(o.delta)],
-                        ['Acumulado no ano', money(o.ytd)],
-                        ['Tendência anual', money(o.yearForecast)],
-                        ['Variação acumulada', delta(o.yearDelta)],
-                      ].map(([title, v]) => (
-                        <div key={String(title)}>
-                          <dt>{title}</dt>
-                          <dd>{v}</dd>
-                        </div>
-                      ))}
-                    </dl>
-                    <small>
-                      {o.note}
-                      {o.partial && ' · Parcial'}
-                      {o.brand !== 'Motorola' && o.partial && ' (' + o.coverage + '/' + m + ' meses)'}
-                    </small>
-                    {o.brand === 'TIM' && (
-                      <button className="eo-highlight" onClick={() => go('TIM', true)}>
-                        <span>
-                          Serviços no mês <ArrowRight size={14} />
-                        </span>
-                        <strong>
-                          {count(s.records)} serviços · {money(s.plan)} em planos
-                        </strong>
-                      </button>
-                    )}
-                    <Chart op={o} year={year} />
-                    <button className="eo-link" onClick={() => go(o.brand)}>
-                      Ver detalhes de {o.brand} <ArrowRight size={15} />
-                    </button>
-                  </article>
-                );
-              })}
-            </div>
-          ) : op && op.brand === 'Motorola' ? (
+          {op && op.brand === 'Motorola' ? (
             <section className="eo-box">
               <h2>Resumo da Motorola</h2>
               <p>{op.note}</p>
@@ -277,17 +395,22 @@ export default function ExecutiveOperations({ userId, today, name, back }: Props
           ) : (
             op && (
               <ExecutiveStores
-                key={brand + String(service) + period}
+                key={brand + String(service) + period + mode}
+                mode={mode}
+                to={to}
+                today={today}
                 op={op}
                 period={period}
                 services={service ? services : undefined}
+                commissionRows={services}
+                refunds={info?.ref ?? []}
               />
             )
           )}
           <small>
             {service
-              ? 'Cada registro da planilha conta como um serviço, incluindo todos os status. Plano, franquia e comissão são medidas independentes e ficam fora das vendas.'
-              : 'Participação sobre as vendas disponíveis. ' +
+              ? 'Cada linha de API_SERVIÇOS conta como um registro, incluindo todos os status. Os filtros da tabela não alteram os cartões da operação.'
+              : 'Participação sobre as vendas disponíveis. O total exige cobertura de vendas e seguros em cada mês. ' +
                 (current
                   ? 'Variações comparam o fechamento projetado do mês e do acumulado com os mesmos períodos de ' +
                     (year - 1) +

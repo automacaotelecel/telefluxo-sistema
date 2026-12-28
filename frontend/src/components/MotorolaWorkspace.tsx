@@ -35,6 +35,8 @@ function parseCurrency(input: string): number | null {
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export default function MotorolaWorkspace({ currentUser, onBack, onLogout, readonly = false }: Props) {
+  const [canvasYear, setCanvasYear] = useState(() => brasilToday().slice(0, 4));
+  const [canvas, setCanvas] = useState(false);
   const [date, setDate] = useState(brasilToday);
   const [daily, setDaily] = useState('');
   const [monthly, setMonthly] = useState('');
@@ -58,8 +60,13 @@ export default function MotorolaWorkspace({ currentUser, onBack, onLogout, reado
     Promise.allSettled([motorolaValues(date), motorolaRecords(month)]).then(([current, dailyList]) => {
       if (!active) return;
       const problems: string[] = [];
-      if (current.status === 'fulfilled') setValues(current.value);
-      else problems.push(message(current.reason));
+      if (current.status === 'fulfilled') {
+        setValues(current.value);
+        const fmt = (v: number | null) => (v == null ? '' : v.toFixed(2).replace('.', ','));
+        setDaily(fmt(current.value.dailyRevenue));
+        setMonthly(fmt(current.value.monthlyRevenue));
+        setAnnual(fmt(current.value.annualRevenue));
+      } else problems.push(message(current.reason));
       if (dailyList.status === 'fulfilled') setRows(dailyList.value.rows || []);
       else problems.push(message(dailyList.reason));
       if (problems.length) setError([...new Set(problems)].join(' '));
@@ -72,7 +79,12 @@ export default function MotorolaWorkspace({ currentUser, onBack, onLogout, reado
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
-    const body: { day: string; dailyRevenue?: number; monthlyRevenue?: number; annualRevenue?: number } = {
+    const body: {
+      day: string;
+      dailyRevenue?: number | null;
+      monthlyRevenue?: number | null;
+      annualRevenue?: number | null;
+    } = {
       day: date,
     };
     const fields: Array<
@@ -83,23 +95,30 @@ export default function MotorolaWorkspace({ currentUser, onBack, onLogout, reado
       ['annualRevenue', annual, 'ano'],
     ];
     for (const [key, raw, label] of fields) {
-      if (!raw.trim()) continue;
+      if (!raw.trim()) {
+        if (values?.[key] != null) body[key] = null;
+        continue;
+      }
       const amount = parseCurrency(raw);
       if (amount === null) {
         setError(`Valor inválido para o faturamento do ${label}. Exemplo: 18.500,00.`);
         return;
       }
-      body[key] = amount;
+      if (values?.[key] !== amount) body[key] = amount;
     }
     if (Object.keys(body).length === 1) {
-      setError('Informe pelo menos um faturamento antes de salvar.');
+      setError('Altere ou limpe um valor antes de salvar.');
       return;
     }
     setSaving(true);
     setError('');
     setNotice('');
     try {
-      await motorolaFetch('records', { method: 'POST', body: JSON.stringify(body) });
+      await motorolaFetch('records', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + (sessionStorage.getItem('telefluxo_metas_token') || '') },
+        body: JSON.stringify(body),
+      });
       manualUpdated();
       setDaily('');
       setMonthly('');
@@ -135,7 +154,7 @@ export default function MotorolaWorkspace({ currentUser, onBack, onLogout, reado
           </span>
           <div className="moto-heading-copy">
             <small>TELEFLUXO · GRUPO TELECEL</small>
-            <h1>Operação Motorola</h1>
+            <h1>{readonly ? 'Operação Motorola' : 'Lançamentos manuais'}</h1>
             <p>
               Faturamento manual ·{' '}
               {readonly ? 'Consulta da diretoria' : String(currentUser?.name || 'Administração')}
@@ -155,227 +174,262 @@ export default function MotorolaWorkspace({ currentUser, onBack, onLogout, reado
         </div>
       </header>
       <main className="moto-main">
-        <div className="moto-topline">
-          <div>
-            <span className="moto-eyebrow">GESTÃO COMERCIAL · MOTOROLA</span>
-            <h2>Faturamento da operação</h2>
-            <p>Registre os resultados do dia, mês e ano separadamente.</p>
-          </div>
-          <label className="moto-date">
-            Data de referência
-            <input
-              type="date"
-              max={brasilToday()}
-              value={date}
-              onChange={(event) => updateDate(event.target.value)}
-            />
-          </label>
-        </div>
-        {error && (
-          <div className="moto-error" role="alert">
-            <ShieldAlert size={17} />
-            <span>{error}</span>
-            <button
-              type="button"
-              onClick={() => setRefresh((value) => value + 1)}
-              title="Tentar conectar novamente"
-            >
-              <RefreshCw size={16} />
+        {!readonly && (
+          <div className="manual-tabs">
+            <button aria-pressed={!canvas} onClick={() => setCanvas(false)}>
+              Motorola
+            </button>
+            <button aria-pressed={canvas} onClick={() => setCanvas(true)}>
+              TIM · CANVASS
             </button>
           </div>
         )}
-        {notice && (
-          <div className="moto-ok" role="status">
-            <BadgeCheck size={17} />
-            {notice}
-          </div>
-        )}
-        <div className={`moto-content${readonly ? ' moto-content-readonly' : ''}`}>
-          {!readonly && (
-            <section className="moto-panel moto-editor">
+        {canvas ? (
+          <>
+            <label className="moto-date">
+              Ano
+              <select value={canvasYear} onChange={(e) => setCanvasYear(e.target.value)}>
+                {Array.from({ length: +brasilToday().slice(0, 4) - 2024 }, (_, i) => (
+                  <option key={i}>{+brasilToday().slice(0, 4) - i}</option>
+                ))}
+              </select>
+            </label>
+            <MonthlyEditor
+              key={'tim' + canvasYear}
+              year={canvasYear}
+              editable
+              canvas
+              refresh={refresh}
+              onSaved={() => setRefresh((v) => v + 1)}
+            />
+          </>
+        ) : (
+          <>
+            <div className="moto-topline">
+              <div>
+                <span className="moto-eyebrow">GESTÃO COMERCIAL · MOTOROLA</span>
+                <h2>Faturamento da operação</h2>
+                <p>Registre os resultados do dia, mês e ano separadamente.</p>
+              </div>
+              <label className="moto-date">
+                Data de referência
+                <input
+                  type="date"
+                  max={brasilToday()}
+                  value={date}
+                  onChange={(event) => updateDate(event.target.value)}
+                />
+              </label>
+            </div>
+            {error && (
+              <div className="moto-error" role="alert">
+                <ShieldAlert size={17} />
+                <span>{error}</span>
+                <button
+                  type="button"
+                  onClick={() => setRefresh((value) => value + 1)}
+                  title="Tentar conectar novamente"
+                >
+                  <RefreshCw size={16} />
+                </button>
+              </div>
+            )}
+            {notice && (
+              <div className="moto-ok" role="status">
+                <BadgeCheck size={17} />
+                {notice}
+              </div>
+            )}
+            <div className={`moto-content${readonly ? ' moto-content-readonly' : ''}`}>
+              {!readonly && (
+                <section className="moto-panel moto-editor">
+                  <div className="moto-panel-title">
+                    <div>
+                      <span className="moto-eyebrow">LANÇAMENTO MANUAL</span>
+                      <h3>
+                        <PenLine size={19} /> Informar faturamento
+                      </h3>
+                    </div>
+                    <span className="moto-editor-tag">Lançamento manual</span>
+                  </div>
+                  <p className="moto-editor-desc">
+                    Em branco vale zero. Apagar um valor e salvar remove o lançamento. Os três totais são{' '}
+                    <strong>independentes</strong> e não serão somados entre si.
+                  </p>
+                  <form onSubmit={save} className="moto-form">
+                    <div className="moto-inputs">
+                      <label>
+                        <span>Faturamento do dia</span>
+                        <small>Fechamento de {dateBR(date)}</small>
+                        <div className="moto-money-field">
+                          <span>R$</span>
+                          <input
+                            inputMode="decimal"
+                            aria-label="Faturamento do dia em reais"
+                            value={daily}
+                            onChange={(e) => setDaily(e.target.value)}
+                            placeholder="0,00"
+                            autoComplete="off"
+                          />
+                        </div>
+                      </label>
+                      <label>
+                        <span>Faturamento do mês</span>
+                        <small>Acumulado de {month.split('-').reverse().join('/')}</small>
+                        <div className="moto-money-field">
+                          <span>R$</span>
+                          <input
+                            inputMode="decimal"
+                            aria-label="Faturamento do mês em reais"
+                            value={monthly}
+                            onChange={(e) => setMonthly(e.target.value)}
+                            placeholder="0,00"
+                            autoComplete="off"
+                          />
+                        </div>
+                      </label>
+                      <label>
+                        <span>Faturamento do ano</span>
+                        <small>Acumulado de {date.slice(0, 4)}</small>
+                        <div className="moto-money-field">
+                          <span>R$</span>
+                          <input
+                            inputMode="decimal"
+                            aria-label="Faturamento do ano em reais"
+                            value={annual}
+                            onChange={(e) => setAnnual(e.target.value)}
+                            placeholder="0,00"
+                            autoComplete="off"
+                          />
+                        </div>
+                      </label>
+                    </div>
+                    <button className="moto-save" type="submit" disabled={saving || !values}>
+                      <Save size={18} />
+                      {saving ? 'Salvando...' : 'Salvar faturamentos'}
+                    </button>
+                    <p className="moto-footnote">
+                      Os valores serão mostrados na Home Executiva. Nenhum dado é inventado ou preenchido
+                      automaticamente.
+                    </p>
+                  </form>
+                </section>
+              )}
+              <section className="moto-panel moto-summary">
+                <div className="moto-panel-title">
+                  <div>
+                    <span className="moto-eyebrow">RESULTADOS CADASTRADOS</span>
+                    <h3>Valores informados</h3>
+                  </div>
+                  <button
+                    type="button"
+                    className="moto-refresh"
+                    onClick={() => setRefresh((value) => value + 1)}
+                    title="Atualizar faturamentos"
+                  >
+                    <RefreshCw size={17} />
+                  </button>
+                </div>
+                <div className="moto-summary-grid">
+                  <div className="moto-summary-row">
+                    <span className="moto-summary-icon">
+                      <CalendarDays size={17} />
+                    </span>
+                    <div>
+                      <small>FATURAMENTO DO DIA</small>
+                      <strong>{displayMoney(values?.dailyRevenue)}</strong>
+                      <p>{reference(values?.dailyAsOf)}</p>
+                    </div>
+                  </div>
+                  <div className="moto-summary-row">
+                    <span className="moto-summary-icon">
+                      <CalendarRange size={17} />
+                    </span>
+                    <div>
+                      <small>FATURAMENTO DO MÊS</small>
+                      <strong>{displayMoney(values?.monthlyRevenue)}</strong>
+                      <p>{reference(values?.monthlyAsOf)}</p>
+                    </div>
+                  </div>
+                  <div className="moto-summary-row">
+                    <span className="moto-summary-icon">
+                      <Clock3 size={17} />
+                    </span>
+                    <div>
+                      <small>FATURAMENTO DO ANO</small>
+                      <strong>{displayMoney(values?.annualRevenue)}</strong>
+                      <p>{reference(values?.annualAsOf)}</p>
+                    </div>
+                  </div>
+                </div>
+                {readonly && (
+                  <p className="moto-readonly">
+                    <LockKeyhole size={14} /> Consulta dos valores informados pelo administrador.
+                  </p>
+                )}
+              </section>
+            </div>
+            {(readonly ||
+              String(currentUser?.email || '')
+                .trim()
+                .toLowerCase() === 'admin@telefluxo.com') && (
+              <MonthlyEditor
+                key={date.slice(0, 4)}
+                year={date.slice(0, 4)}
+                editable={!readonly}
+                refresh={refresh}
+                onSaved={() => setRefresh((v) => v + 1)}
+              />
+            )}
+            <section className="moto-panel moto-daily-panel">
               <div className="moto-panel-title">
                 <div>
-                  <span className="moto-eyebrow">LANÇAMENTO MANUAL</span>
-                  <h3>
-                    <PenLine size={19} /> Informar faturamento
-                  </h3>
+                  <span className="moto-eyebrow">CONSULTA</span>
+                  <h3>Fechamentos registrados</h3>
                 </div>
-                <span className="moto-editor-tag">Lançamento manual</span>
+                <span className="moto-month">{month.split('-').reverse().join('/')}</span>
               </div>
-              <p className="moto-editor-desc">
-                Preencha apenas os campos que deseja atualizar. Os outros valores permanecem como estão. Os
-                três totais são <strong>independentes</strong> e não serão somados entre si.
-              </p>
-              <form onSubmit={save} className="moto-form">
-                <div className="moto-inputs">
-                  <label>
-                    <span>Faturamento do dia</span>
-                    <small>Fechamento de {dateBR(date)}</small>
-                    <div className="moto-money-field">
-                      <span>R$</span>
-                      <input
-                        inputMode="decimal"
-                        aria-label="Faturamento do dia em reais"
-                        value={daily}
-                        onChange={(e) => setDaily(e.target.value)}
-                        placeholder="0,00"
-                        autoComplete="off"
-                      />
-                    </div>
-                  </label>
-                  <label>
-                    <span>Faturamento do mês</span>
-                    <small>Acumulado de {month.split('-').reverse().join('/')}</small>
-                    <div className="moto-money-field">
-                      <span>R$</span>
-                      <input
-                        inputMode="decimal"
-                        aria-label="Faturamento do mês em reais"
-                        value={monthly}
-                        onChange={(e) => setMonthly(e.target.value)}
-                        placeholder="0,00"
-                        autoComplete="off"
-                      />
-                    </div>
-                  </label>
-                  <label>
-                    <span>Faturamento do ano</span>
-                    <small>Acumulado de {date.slice(0, 4)}</small>
-                    <div className="moto-money-field">
-                      <span>R$</span>
-                      <input
-                        inputMode="decimal"
-                        aria-label="Faturamento do ano em reais"
-                        value={annual}
-                        onChange={(e) => setAnnual(e.target.value)}
-                        placeholder="0,00"
-                        autoComplete="off"
-                      />
-                    </div>
-                  </label>
+              {rows.length ? (
+                <div className="moto-table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Dia</th>
+                        <th>Faturamento do dia</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row) => (
+                        <tr key={row.day}>
+                          <td>{dateBR(row.day)}</td>
+                          <td>{displayMoney(row.dailyRevenue)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-                <button className="moto-save" type="submit" disabled={saving}>
-                  <Save size={18} />
-                  {saving ? 'Salvando...' : 'Salvar faturamentos'}
-                </button>
-                <p className="moto-footnote">
-                  Os valores serão mostrados na Home Executiva. Nenhum dado é inventado ou preenchido
-                  automaticamente.
+              ) : (
+                <p className="moto-no-records">
+                  Nenhum fechamento informado para este mês. Você pode começar pelo formulário acima.
                 </p>
-              </form>
+              )}
             </section>
-          )}
-          <section className="moto-panel moto-summary">
-            <div className="moto-panel-title">
-              <div>
-                <span className="moto-eyebrow">RESULTADOS CADASTRADOS</span>
-                <h3>Valores informados</h3>
-              </div>
-              <button
-                type="button"
-                className="moto-refresh"
-                onClick={() => setRefresh((value) => value + 1)}
-                title="Atualizar faturamentos"
-              >
-                <RefreshCw size={17} />
-              </button>
-            </div>
-            <div className="moto-summary-grid">
-              <div className="moto-summary-row">
-                <span className="moto-summary-icon">
-                  <CalendarDays size={17} />
-                </span>
-                <div>
-                  <small>FATURAMENTO DO DIA</small>
-                  <strong>{displayMoney(values?.dailyRevenue)}</strong>
-                  <p>{reference(values?.dailyAsOf)}</p>
-                </div>
-              </div>
-              <div className="moto-summary-row">
-                <span className="moto-summary-icon">
-                  <CalendarRange size={17} />
-                </span>
-                <div>
-                  <small>FATURAMENTO DO MÊS</small>
-                  <strong>{displayMoney(values?.monthlyRevenue)}</strong>
-                  <p>{reference(values?.monthlyAsOf)}</p>
-                </div>
-              </div>
-              <div className="moto-summary-row">
-                <span className="moto-summary-icon">
-                  <Clock3 size={17} />
-                </span>
-                <div>
-                  <small>FATURAMENTO DO ANO</small>
-                  <strong>{displayMoney(values?.annualRevenue)}</strong>
-                  <p>{reference(values?.annualAsOf)}</p>
-                </div>
-              </div>
-            </div>
-            {readonly && (
-              <p className="moto-readonly">
-                <LockKeyhole size={14} /> Consulta dos valores informados pelo administrador.
-              </p>
-            )}
-          </section>
-        </div>
-        {(readonly ||
-          String(currentUser?.email || '')
-            .trim()
-            .toLowerCase() === 'admin@telefluxo.com') && (
-          <MonthlyEditor
-            key={date.slice(0, 4)}
-            year={date.slice(0, 4)}
-            editable={!readonly}
-            refresh={refresh}
-            onSaved={() => setRefresh((v) => v + 1)}
-          />
+          </>
         )}
-        <section className="moto-panel moto-daily-panel">
-          <div className="moto-panel-title">
-            <div>
-              <span className="moto-eyebrow">CONSULTA</span>
-              <h3>Fechamentos registrados</h3>
-            </div>
-            <span className="moto-month">{month.split('-').reverse().join('/')}</span>
-          </div>
-          {rows.length ? (
-            <div className="moto-table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Dia</th>
-                    <th>Faturamento do dia</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => (
-                    <tr key={row.day}>
-                      <td>{dateBR(row.day)}</td>
-                      <td>{displayMoney(row.dailyRevenue)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="moto-no-records">
-              Nenhum fechamento informado para este mês. Você pode começar pelo formulário acima.
-            </p>
-          )}
-        </section>
       </main>
     </div>
   );
 }
 
 function MonthlyEditor({
+  canvas = false,
   year,
   editable,
   refresh,
   onSaved,
 }: {
   year: string;
+  canvas?: boolean;
   editable: boolean;
   refresh: number;
   onSaved: () => void;
@@ -389,7 +443,7 @@ function MonthlyEditor({
   useEffect(() => {
     let active = true;
     setLoaded(false);
-    getMonths(year)
+    (canvas ? motorolaFetch<{ rows: MonthlySale[] }>('canvass?year=' + year) : getMonths(year))
       .then((result) => {
         if (active) {
           setRows(result.rows);
@@ -403,13 +457,13 @@ function MonthlyEditor({
     return () => {
       active = false;
     };
-  }, [year, refresh]);
+  }, [year, refresh, canvas]);
   async function submit(e: FormEvent) {
     e.preventDefault();
     const changed = Object.entries(draft)
-      .filter(([, raw]) => raw.trim())
-      .map(([month, raw]) => ({ month, amount: parseCurrency(raw) }));
-    if (!changed.length || changed.some((row) => row.amount === null)) {
+
+      .map(([month, raw]) => ({ month, amount: raw.trim() ? parseCurrency(raw) : null }));
+    if (!changed.length || changed.some((row) => row.amount === null && !!draft[row.month].trim())) {
       setError('Informe valores válidos nos meses desejados.');
       return;
     }
@@ -417,7 +471,7 @@ function MonthlyEditor({
     setError('');
     setNotice('');
     try {
-      await motorolaFetch('months', {
+      await motorolaFetch(canvas ? 'canvass' : 'months', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + (sessionStorage.getItem('telefluxo_metas_token') || '') },
         body: JSON.stringify({ year, rows: changed }),
@@ -437,13 +491,15 @@ function MonthlyEditor({
       <div className="moto-panel-title">
         <div>
           <span className="moto-eyebrow">Histórico anual · {year}</span>
-          <h3>Faturamento mês a mês</h3>
+          <h3>{canvas ? 'CANVASS mensal · TIM' : 'Faturamento mês a mês'}</h3>
         </div>
       </div>
       {editable && (
         <p>
-          Use a data de referência para trocar o ano. Preencha apenas os meses que deseja atualizar. O valor
-          anual manual permanece separado.
+          Em branco vale zero. Apague e salve para remover.{' '}
+          {canvas
+            ? 'Escolha o mês da projeção. O valor entra uma única vez na tendência, sem multiplicação pelos dias.'
+            : 'O acumulado anual manual é separado.'}
         </p>
       )}
       <form onSubmit={submit}>
@@ -457,12 +513,16 @@ function MonthlyEditor({
               <label key={month}>
                 <b>{label}</b>
                 <small>
-                  {future ? 'Mês futuro' : row ? formatMoney(row.amount) + ' · até ' + dateBR(row.asOf) : '—'}
+                  {future
+                    ? 'Mês futuro'
+                    : row
+                      ? formatMoney(row.amount) + (canvas ? '' : ' · até ' + dateBR(row.asOf))
+                      : '—'}
                 </small>
                 {editable && (
                   <input
                     disabled={!loaded || busy || future}
-                    value={draft[month] || ''}
+                    value={draft[month] ?? (row ? row.amount.toFixed(2).replace('.', ',') : '')}
                     onChange={(e) => {
                       setDraft({ ...draft, [month]: e.target.value });
                       setNotice('');
@@ -489,7 +549,7 @@ function MonthlyEditor({
         {editable && (
           <button type="submit" disabled={busy || !loaded} className="moto-save">
             <Save size={16} />
-            {busy ? 'Salvando…' : 'Salvar meses preenchidos'}
+            {busy ? 'Salvando…' : 'Salvar alterações'}
           </button>
         )}
       </form>

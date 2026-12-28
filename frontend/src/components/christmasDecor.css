@@ -1,37 +1,45 @@
-.tf-festive-brand { position: relative; }
-.tf-santa-hat {
-  position: absolute; z-index: 1; pointer-events: none;
-  width: 1.52em; height: 1.13em; left: -.36em; bottom: 83%;
-  transform: rotate(-16deg); transform-origin: 45% 92%;
-  filter: drop-shadow(0 1px 1px rgb(50 15 12 / 30%));
+/* Ano Novo · apenas a camada decorativa do login e a marca do menu. */
+.ny-sky,.ny-mark{pointer-events:none;user-select:none}
+.ny-sky{position:absolute;inset:0;overflow:hidden;background:radial-gradient(ellipse at 48% 35%,#203d60 0%,#0d203c 43%,#060f22 87%)}
+.ny-sky::before,.ny-sky::after{content:"";position:absolute;inset:0;background-image:radial-gradient(1.6px 1.6px at 14px 30px,#ffe4a8,transparent),radial-gradient(2px 2px at 110px 139px,#ffcc78,transparent),radial-gradient(1.4px 1.4px at 78px 19px,#fff,transparent);background-size:177px 163px,271px 243px,129px 201px;opacity:.76}
+.ny-sky::after{transform:rotate(17deg) scale(1.3);opacity:.35}
+.ny-burst{position:absolute;color:#ffcf82;background:radial-gradient(circle,#ffca6a36,transparent 50%);width:clamp(175px,24vw,420px)}
+.ny-burst:nth-child(1){left:4%;top:10%}
+.ny-burst:nth-child(2){left:22%;top:40%;width:11%;color:#ff914c}
+.ny-burst:nth-child(3){right:6%;top:26%;width:20%;color:#ffdb9b}
+.ny-burst:nth-child(4){right:21%;top:9%;width:10%;color:#ff995a}
+.ny-waves{position:absolute;width:100%;height:32%;bottom:-3%;left:0}
+.ny-mark{position:absolute;z-index:1;display:flex;align-items:center;justify-content:center;color:#ffda92;white-space:nowrap}
+.ny-stars{width:29px;height:27px;filter:drop-shadow(0 0 6px #ffb33572)}
+.ny-wish{text-transform:uppercase;font-size:11px;font-weight:800;letter-spacing:.22em;line-height:1.4}
+.tf-festive-brand{position:relative}
+.tf-festive-brand>.ny-mark{top:calc(100% + 6px);left:1px}
+.tf-festive-brand .ny-wish{font-size:9px;letter-spacing:.17em}
+.tf-festive-brand .ny-stars{height:14px;width:15px;margin-left:4px}
+.tf-hat-on-icon .ny-wish{display:none}
+.tf-hat-on-icon .ny-mark{inset:-10px -7px auto auto}
+.tf-hat-on-icon .ny-stars{height:23px;width:25px}
+aside>div:has(.tf-festive-brand){background:radial-gradient(ellipse at 75% 135%,#62433255,transparent 68%),linear-gradient(110deg,#0c1932,#16294a);border-bottom-color:#f8c67b55}
+.ny-sky+div{max-width:26rem;border-radius:23px;box-shadow:0 35px 80px #0005,0 0 0 1px #ffdfa84a}
+.ny-sky+div>div:first-child{position:relative;padding:32px 18px 63px}
+.tf-login-brand{width:72px;height:72px}
+.tf-login-brand .ny-mark{color:white;width:230px;left:50%;transform:translateX(-50%);top:158px;gap:12px}
+.tf-login-brand .ny-mark::before,.tf-login-brand .ny-mark::after{content:"";width:47px;height:1px;background:linear-gradient(90deg,transparent,#ffe8bc)}
+.tf-login-brand .ny-mark::after{transform:rotate(180deg)}
+.tf-login-brand .ny-stars{color:#fff1bb;position:absolute;top:-169px;right:56px}
+.ny-sky+div form button[type=submit]{background:linear-gradient(105deg,#102746,#142f52);min-height:48px}
+.ny-sky+div form button[type=submit]:hover{background:#224167}
+.ny-sky+div form button svg{color:#ffbd69}
+.ny-sky+div input{font-size:16px}
+@media(max-width:840px){
+ .ny-burst:nth-child(1){left:-72px;top:-50px}
+ .ny-burst:nth-child(3){right:-66px;top:auto;bottom:0;width:190px}
+ .ny-burst:nth-child(2),.ny-burst:nth-child(4){display:none}
+ .ny-waves{height:22%}
+ .ny-sky+div>div:nth-child(2){padding:26px 22px}
 }
-.tf-santa-hat::before {
-  content: ''; position: absolute; inset: 0 0 12% 5%;
-  background: linear-gradient(120deg, #ff6668 8%, #d91e37 48%, #a31029 88%);
-  clip-path: polygon(0 100%, 12% 52%, 28% 18%, 43% 2%, 57% 2%, 73% 16%, 96% 55%, 88% 68%, 63% 47%, 69% 95%);
+@media(prefers-reduced-motion:no-preference){
+ .ny-lights,.ny-sky::after{animation:ny-shimmer 4s ease-in-out infinite alternate}
+ .ny-sky::after{animation-delay:-3s}
 }
-.tf-santa-hat i, .tf-santa-hat::after {
-  position: absolute; background: linear-gradient(#fff 40%, #dae1e8);
-}
-.tf-santa-hat i { bottom: 0; left: 0; width: 77%; height: 27%; border-radius: 35% / 60%; }
-.tf-santa-hat::after { content: ''; width: 24%; height: 31%; right: -2%; top: 41%; border-radius: 50%; }
-.tf-hat-on-icon .tf-santa-hat { font-size: 24px; bottom: 83%; left: -.25em; }
-
-.tf-login-brand .tf-santa-hat {
-  width: 68px; height: 52px; left: -10px; bottom: 81%;
-  transform: rotate(-14deg); filter: drop-shadow(0 2px 2px rgb(90 20 12 / 34%));
-}
-
-.tf-login-snow { position: absolute; inset: 0; overflow: hidden; color: #f1f8ff; background: radial-gradient(ellipse at 50% 22%, #1b304a 0%, transparent 65%); pointer-events: none; }
-.tf-login-snow > span { position: absolute; }
-@media (prefers-reduced-motion: no-preference) {
-  .tf-login-snow > span {
-    top: -30px !important;
-    animation: tf-snow-drift linear infinite;
-  }
-  @keyframes tf-snow-drift {
-    0% { transform: translate3d(-8px, 0, 0) rotate(0deg); }
-    50% { transform: translate3d(23px, 52vh, 0) rotate(42deg); }
-    100% { transform: translate3d(-3px, calc(100vh + 48px), 0) rotate(85deg); }
-  }
-}
+@keyframes ny-shimmer{from{opacity:.55}to{opacity:1}}

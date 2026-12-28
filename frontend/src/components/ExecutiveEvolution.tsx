@@ -7,19 +7,21 @@ import { sum, type Operation } from './executiveData';
 
 type Day = { day: string; amount: number };
 export default function ExecutiveEvolution({
+  accumulated,
   user,
   op,
   to,
   samsungDays,
   revision,
 }: {
+  accumulated: boolean;
   user: string;
   op: Operation;
   to: string;
   samsungDays: Day[];
   revision: number;
 }) {
-  const [monthly, toggle] = useState(false);
+  const [monthly, toggle] = useState(accumulated);
   const [rows, setRows] = useState<Day[] | null>(null);
   const [error, setError] = useState(false);
   const year = +to.slice(0, 4),
@@ -55,7 +57,7 @@ export default function ExecutiveEvolution({
     };
   }, [user, op.brand, to, samsungDays, revision, period]);
   const days = new Map((rows || []).map((d) => [+d.day.slice(-2), d.amount]));
-  const chart = monthly
+  const chart: { name: string; now: number | null; before: number | null }[] = monthly
     ? op.series
     : Array.from({ length: +to.slice(-2) }, (_, i) => ({
         name: String(i + 1).padStart(2, '0'),
@@ -72,10 +74,12 @@ export default function ExecutiveEvolution({
             <article className="eo-box" key={r.name}>
               <div className="eo-flex">
                 <b>{r.name === '—' ? 'Sem região' : r.name}</b>
-                <small>Mês</small>
+                <small>{accumulated ? 'Acumulado' : 'Mês'}</small>
               </div>
-              <strong>{money(r.month)}</strong>
-              <small>Acumulado · {money(r.ytd)}</small>
+              <strong>{money(accumulated ? r.ytd : r.month)}</strong>
+              <small>
+                {accumulated ? period : 'Acumulado'} · {money(accumulated ? r.month : r.ytd)}
+              </small>
             </article>
           ))}
         </section>
@@ -88,7 +92,7 @@ export default function ExecutiveEvolution({
           </div>
           <div className="exec-segment">
             <button className={monthly ? '' : 'active'} onClick={() => toggle(false)}>
-              Dia a dia
+              Dia a dia · {period.slice(-2)}/{year}
             </button>
             <button className={monthly ? 'active' : ''} onClick={() => toggle(true)}>
               Mês a mês

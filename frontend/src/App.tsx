@@ -283,7 +283,7 @@ function App() {
   const isPrincipalAdmin = !isPresidentProfile && !isSamsungAnalystProfile &&
     (user?.isAdmin === true || Number(user?.isAdmin) === 1) &&
     ['ADM', 'ADMIN', 'CEO'].includes(userRole);
-  const showMotorolaMenu = isPrincipalAdmin;
+  const showMotorolaMenu = isPrincipalAdmin && String(user?.email||'').trim().toLowerCase()==='admin@telefluxo.com';
   const isCompactProfile = isSamsungAnalystProfile || isPresidentProfile;
   const canNavigateProfile = (view: string) => canNavigateMenuProfile(user, view);
   const userEmail = String(user?.email || '').toLowerCase();
@@ -1066,8 +1066,8 @@ function App() {
                 <BrandLogo brand="TIM" className={isSidebarCollapsed ? 'brand-wordmark--compact' : 'brand-wordmark--wide'} />
                 {!isSidebarCollapsed && <ChevronRight size={16} className="ml-auto opacity-80" />}
               </button>}
-              {showMotorolaMenu && <button type="button" title="Motorola • Lançamentos manuais" onClick={() => handleNavigate('motorola')} className={`w-full mt-2 flex items-center justify-between ${isSidebarCollapsed ? 'px-1' : 'px-4'} min-h-[47px] py-3 rounded-xl border border-[#ffffff24] bg-[#005DAA] text-white hover:brightness-110 transition-all shadow-sm`}>
-                <BrandLogo brand="Motorola" className={isSidebarCollapsed ? 'brand-wordmark--compact' : 'brand-wordmark--wide'} />
+              {showMotorolaMenu && <button type="button" title="Lançamentos manuais" onClick={() => handleNavigate('motorola')} className={`w-full mt-2 flex items-center justify-between ${isSidebarCollapsed ? 'px-1' : 'px-4'} min-h-[47px] py-3 rounded-xl border border-[#ffffff24] bg-[#005DAA] text-white hover:brightness-110 transition-all shadow-sm`}>
+                <span>{isSidebarCollapsed?'R$':'Lançamentos manuais'}</span>
                 {!isSidebarCollapsed && <ChevronRight size={16} className="ml-auto opacity-80" />}
               </button>}
             </div>

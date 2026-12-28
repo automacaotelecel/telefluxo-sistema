@@ -1,16 +1,29 @@
+import { breakdown } from './RufinoHome';
+import type { Refund } from './executiveData';
 import { Fragment, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight, Search } from 'lucide-react';
-import { sum, months, type Operation, type Service, type Value } from './executiveData';
+import { sum, figures, type Mode, months, type Operation, type Service, type Value } from './executiveData';
 import { count, dateBR, label, money, norm, pct, storeName } from './tim/timApi';
 
+export function withServices(revenue: Value, commission: Value) {
+  if (revenue == null || commission == null) return null;
+  const cents = Math.round(Math.abs(commission) * 100 + 1e-8) * Math.sign(commission);
+  return sum([revenue, cents / 100]);
+}
 export function serviceTotals(rows: Service[]) {
-  const total = (field: keyof Service) => sum(rows.map((r) => r[field] as Value));
+  const total = (field: keyof Service) => {
+    const values = rows
+      .map((r) => r[field])
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    // A planilha contém frações de centavo. Arredondar somente na exibição.
+    return values.length ? values.reduce((a, b) => a + b, 0) : null;
+  };
   return {
     records: total('records'),
-    plan: total('plan_value'),
+
     franchise: total('franchise'),
     commission: total('commission'),
-    known: [total('plan_known'), total('franchise_known'), total('commission_known')],
+    known: [total('commission_known'), total('franchise_known')],
     released: total('released'),
     pending: total('pending_docs'),
   };
@@ -29,7 +42,7 @@ function group(rows: Service[], by: 'store' | 'category') {
       store: by === 'store' ? storeName(id) : label(id),
       area: by === 'store' ? entries[0].area : '',
       entries,
-      values: [s.records, s.plan, s.franchise, s.commission, s.released, s.pending],
+      values: [s.records, s.commission, null, null, null, null, null, s.released, s.pending] as Value[],
       known: s.known,
     };
   }).sort((a, b) => (b.values[0] || 0) - (a.values[0] || 0));
@@ -39,17 +52,19 @@ function Cells({ row, services }: { row: Row; services: boolean }) {
   return (
     <>
       {row.values.map((v, i) => {
-        const percent = !services && (i === 2 || i === 5);
-        const missing = services && i >= 1 && i <= 3 && row.known[i - 1] !== row.values[0];
+        const percent = !services && i === row.values.length - 1;
+        const missing = services && (i === 1 || i === 3) && row.known[0] !== row.values[0];
         return (
           <td
             key={i}
-            title={
-              missing ? count(row.known[i - 1]) + ' de ' + count(row.values[0]) + ' preenchidos' : undefined
-            }
+            title={missing ? count(row.known[0]) + ' de ' + count(row.values[0]) + ' preenchidos' : undefined}
             className={percent && v ? (v > 0 ? 'eo-up' : 'eo-down') : ''}
           >
-            {percent ? pct(v) : services && (i === 0 || i >= 4) ? count(v) : money(v)}
+            {percent
+              ? pct(v)
+              : (services ? i === 0 || i === 4 || i >= 7 : i === (row.values.length === 10 ? 4 : 3))
+                ? count(v)
+                : money(v)}
             {missing && v != null ? ' *' : ''}
           </td>
         );
@@ -61,12 +76,22 @@ export default function ExecutiveStores({
   op,
   period,
   services,
+  mode,
+  to,
+  today,
+  commissionRows,
+  refunds,
 }: {
   op: Operation;
   period: string;
   services?: Service[];
+  mode: Mode;
+  to: string;
+  today: string;
+  refunds: Refund[];
+  commissionRows: Service[];
 }) {
-  const [year, setYear] = useState(false),
+  const year = mode !== 'month',
     [area, setArea] = useState(''),
     [search, setSearch] = useState(''),
     [category, setCategory] = useState(''),
@@ -76,16 +101,84 @@ export default function ExecutiveStores({
   const isService = !!services;
   const filtered = (services || []).filter((r) => year || r.month === period);
   const categories = [...new Set(filtered.map((r) => r.category))].sort();
+  const serviceByStore = new Map<string, ReturnType<typeof breakdown>>();
+  const serviceOf = (store: string) => {
+    let value = serviceByStore.get(store);
+    if (!value) {
+      value = breakdown(commissionRows, refunds, store);
+      serviceByStore.set(store, value);
+    }
+    return value;
+  };
+  const amounts = (r: Operation['stores'][number]) => {
+    const f = figures(r, mode, to, today);
+    const commission = serviceOf(r.store).value;
+    return [
+      f.revenue,
+      f.devices,
+      op.brand === 'TIM' ? commission : f.services,
+      ...(op.brand === 'TIM' ? [withServices(f.revenue, commission)] : []),
+      f.policyCount,
+      f.premium,
+      f.total,
+      f.projection,
+      f.insuranceTrend,
+      f.growth,
+    ];
+  };
+  const byStore = new Map(
+    group(
+      filtered.filter((r) => !category || category === r.category),
+      'store',
+    ).map((r) => [r.store, r]),
+  );
+  if (isService && !category)
+    for (const ref of refunds) {
+      const store = storeName(ref.store);
+      if (!byStore.has(store))
+        byStore.set(store, {
+          id: ref.store,
+          area: op.stores.find((x) => x.store === store)?.area || '',
+          store,
+          entries: [],
+          known: [],
+          values: Array(9).fill(null),
+        });
+    }
+  if (isService)
+    for (const store of op.stores) {
+      const f = figures(store, mode, to, today);
+      if (f.revenue == null && f.premium == null) continue;
+      let row = byStore.get(store.store);
+      if (!row) {
+        if (category) continue;
+        row = {
+          id: store.id,
+          store: store.store,
+          area: store.area,
+          entries: [],
+          values: Array(9).fill(null),
+          known: [],
+        };
+        byStore.set(store.store, row);
+      }
+      row.values.splice(
+        2,
+        5,
+        f.revenue,
+        category ? null : withServices(f.revenue, serviceOf(store.store).value),
+        f.policyCount,
+        f.premium,
+        f.total,
+      );
+    }
   const source: Row[] = isService
-    ? group(
-        filtered.filter((r) => !category || category === r.category),
-        'store',
-      )
+    ? Array.from(byStore.values())
     : op.stores.map((r) => ({
         ...r,
         entries: [],
         known: [],
-        values: [r.month, r.forecast, r.delta, r.ytd, r.yearForecast, r.yearDelta],
+        values: amounts(r),
       }));
   const areas = [...new Set(source.map((r) => r.area))].sort();
   const rows = source.filter(
@@ -110,18 +203,51 @@ export default function ExecutiveStores({
     'Loja',
     'UF',
     ...(isService
-      ? ['Serviços', 'Valor dos planos', 'Franquia', 'Comissão', 'Liberados', 'Doc. pendente']
-      : ['Vendas no mês', 'Tend. mês', 'Var. mês', 'Acum. ano', 'Tend. ano', 'Var. acum.']),
+      ? [
+          'Qtd. serviços',
+          'Comissão',
+          'Faturamento',
+          'Fat. + Serviços',
+          'Qtd. seguros',
+          'Seguros',
+          'Fat. + Seguros',
+          'Liberados',
+          'Doc. pendente',
+        ]
+      : [
+          'Faturamento',
+          'Aparelhos',
+          'Serviços',
+          ...(op.brand === 'TIM' ? ['Fat. + Serviços'] : []),
+          'Qtd. seguros',
+          'Seguros',
+          'Fat. + Seguros',
+          'Tend. vendas',
+          'Tend. seguros',
+          'Var. vendas',
+        ]),
   ];
+  const composition = (r: Row) => {
+    const a = serviceOf(r.store);
+    return (
+      <div className="rh-fees">
+        {Object.entries({
+          'Price Oferta': a.price,
+          ADM: a.adm,
+          Rebate: a.rebate,
+          'Serviços TIM': a.value,
+        }).map(([key, v]) => (
+          <div key={key}>
+            {key}
+            <b>{money(v)}</b>
+          </div>
+        ))}
+      </div>
+    );
+  };
   const reset = () => {
     setPage(0);
     setOpen('');
-  };
-  const change = (v: boolean) => {
-    setYear(v);
-    setCategory('');
-    setArea('');
-    reset();
   };
   const pages = Math.max(1, Math.ceil(rows.length / 12));
   const month = months[+period.slice(-2) - 1] + ' / ' + period.slice(0, 4);
@@ -132,18 +258,8 @@ export default function ExecutiveStores({
           <span className="exec-eyebrow">
             {op.brand} · {count(rows.length)} lojas
           </span>
-          <h2>{isService ? 'Serviços por loja' : 'Vendas por loja'}</h2>
+          <h2>{isService ? 'Serviços e seguros por loja' : 'Vendas por loja'}</h2>
         </div>
-        {isService && (
-          <div className="exec-segment">
-            <button className={!year ? 'active' : ''} onClick={() => change(false)}>
-              {month}
-            </button>
-            <button className={year ? 'active' : ''} onClick={() => change(true)}>
-              Acumulado do ano
-            </button>
-          </div>
-        )}
       </div>
       {isService && (
         <p>
@@ -204,30 +320,94 @@ export default function ExecutiveStores({
       </div>
       {isService && (
         <div className="eo-service-totals">
-          {['Serviços', 'Valor dos planos', 'Franquia', 'Comissão'].map((title, i) => (
-            <div key={title}>
-              <small>{title}</small>
-              <strong>
-                {
-                  [
-                    count(totals.records),
-                    money(totals.plan),
-                    money(totals.franchise),
-                    money(totals.commission),
-                  ][i]
-                }
-              </strong>
-              <small>
-                {i
-                  ? count(totals.known[i - 1]) + ' de ' + count(totals.records) + ' preenchidos'
-                  : 'Todos os status'}
-              </small>
-            </div>
-          ))}
+          <div>
+            <small>Serviços filtrados</small>
+            <strong>{count(totals.records)}</strong>
+          </div>
+          <div>
+            <small>Comissão filtrada</small>
+            <strong>{money(totals.commission)}</strong>
+          </div>
+          <div>
+            <small>Seguros das lojas exibidas</small>
+            <strong>{money(sum(rows.map((r) => r.values[5])))}</strong>
+          </div>
+          {category && (
+            <small>
+              O tipo de serviço filtra apenas os registros e as comissões. Vendas e seguros abrangem a loja
+              inteira. O total com serviços fica oculto porque os reembolsos são por loja.
+            </small>
+          )}
         </div>
       )}
       {rows.length ? (
         <>
+          <div className="rh-mobile-stores">
+            <small>
+              {isService
+                ? category
+                  ? 'Comissão por loja'
+                  : 'Serviços TIM por loja'
+                : 'Faturamento por loja'}{' '}
+              · Toque para detalhar
+            </small>
+            <div className="rh-order">
+              <select
+                aria-label="Ordenar lojas por"
+                value={sort.i}
+                onChange={(e) => {
+                  setSort({ i: +e.target.value, descending: +e.target.value > 1 });
+                  reset();
+                }}
+              >
+                {headings.map((h, i) => (
+                  <option value={i} key={i}>
+                    {h}
+                  </option>
+                ))}
+              </select>
+              <button
+                aria-label="Inverter ordem"
+                onClick={() => {
+                  setSort({ ...sort, descending: !sort.descending });
+                  reset();
+                }}
+              >
+                {sort.descending ? <ArrowDown size={18} /> : <ArrowUp size={18} />}
+              </button>
+            </div>
+            {rows.slice(page * 12, page * 12 + 12).map((r) => (
+              <details key={r.id}>
+                <summary>
+                  <span>
+                    {r.store} {r.area && '· ' + r.area}
+                  </span>
+                  <b>
+                    {money(isService ? (category ? r.values[1] : serviceOf(r.store).value) : r.values[0])}
+                  </b>
+                </summary>
+                {r.values.map((v, i) => (
+                  <div className="rh-kv" key={i}>
+                    {headings[i + 2]}
+                    <b>
+                      {!isService && i === r.values.length - 1
+                        ? pct(v)
+                        : (isService ? i === 0 || i === 4 || i >= 7 : i === (r.values.length === 10 ? 4 : 3))
+                          ? count(v)
+                          : money(v)}
+                    </b>
+                  </div>
+                ))}
+                {isService && !category && composition(r)}
+                {isService &&
+                  group(r.entries, 'category').map((c) => (
+                    <div key={c.id} className="rh-kv">
+                      {c.store} ({count(c.values[0])})<b>{money(c.values[1])}</b>
+                    </div>
+                  ))}
+              </details>
+            ))}
+          </div>
           <div className="eo-scroll">
             <table>
               <thead>
@@ -272,6 +452,11 @@ export default function ExecutiveStores({
                       <td>{r.area}</td>
                       <Cells row={r} services={isService} />
                     </tr>
+                    {isService && !category && open === r.id && (
+                      <tr>
+                        <td colSpan={headings.length}>{composition(r)}</td>
+                      </tr>
+                    )}
                     {isService &&
                       open === r.id &&
                       group(r.entries, 'category').map((c) => (

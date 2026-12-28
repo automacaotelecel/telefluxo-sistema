@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-const ttl = 120_000;
+const ttl = 300_000;
 const cache = new Map<string, { until: number; task: Promise<unknown> }>();
 let identity = '';
 const channel = 'telefluxo:executive-update';
@@ -50,7 +50,7 @@ export function cached<T>(
   for (const [id, item] of cache) if (item.until <= now) cache.delete(id);
   const current = cache.get(key);
   if (current) return current.task as Promise<T>;
-  while (cache.size >= 12) cache.delete(cache.keys().next().value!);
+  while (cache.size >= 6) cache.delete(cache.keys().next().value!);
   const task = load();
   cache.set(key, { task, until: now + ttl });
   const drop = () => {
