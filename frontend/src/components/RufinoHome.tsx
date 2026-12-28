@@ -82,6 +82,29 @@ function amounts(sales: Amount, fees: Amount) {
 // AB49 - AB48, com E4=361, é a referência auditada de 27/12/2026.
 const ivone2026 = { closed: 7344494.169890059, canvassNovember: 257223.86,
   accumulated: 7959824.492794666, cut: '2026-12-27' };
+// Realizado da rede na Home. O consolidado Z20 cobre somente jan–out/2026.
+// Usa o bloco fechado inteiro quando a sincronização desse intervalo é incompleta.
+// Nunca soma novamente linhas desse bloco, nem inclui o CANVASS projetado.
+function homeServices(d: Dashboard, mode: Mode) {
+  const base = servicesFor(d, mode);
+  if (mode === 'month' || d.to < '2026-10-31' || !d.to.startsWith('2026-')) return base;
+  const closedEnd = '2026-10';
+  const covered = [base.fees, base.ref].every(rows =>
+    new Set(rows.filter(r => r.month <= closedEnd).map(r => r.month)).size === 10
+  );
+  if (covered) return base;
+  const fees = base.fees.filter(r => r.month > closedEnd);
+  const refunds = base.ref.filter(r => r.month > closedEnd);
+  const recent = breakdown(fees, refunds);
+  const value = ivone2026.closed + (recent.value ?? 0);
+  const expected = Number(d.to.slice(5, 7)) - 10;
+  const partial = [fees, refunds].some(rows => new Set(rows.map(r => r.month)).size < expected) ||
+    last(fees) !== last(refunds) ||
+    fees.some(r => r.commission == null && r.commission_known > 0) ||
+    (expected > 0 && recent.commission == null);
+  return { ...base, value, partial };
+}
+
 function annualTimServices(d: Dashboard): { value: number; cut: string; source: string } | null {
   if (d.to < ivone2026.cut || !d.to.startsWith('2026-')) return null;
   const fees = d.services.filter(r => r.month >= '2026-11' && r.month <= '2026-12');
@@ -177,7 +200,7 @@ function Summary({ data, today }: { data: Dashboard; today: string }) {
     const mode = m === 'day' ? 'month' : m;
     const all = data.ops.map((o) => figures(o, mode, data.to, today));
     const sales = m === 'day' ? [daily.samsung, daily.tim, daily.moto] : all.map((r) => r.revenue);
-    const f = servicesFor(data, mode);
+    const f = homeServices(data, mode);
     const services =
       m === 'day' ? [daily.insurance, daily.commission, daily.refund] : [all[0].premium, f.value];
     const partial =
@@ -246,7 +269,7 @@ export default function RufinoHome({
   const ops = data?.ops ?? [],
     measured = ops.map((o) => figures(o, mode, data!.to, today));
   const total = sum(measured.map((f) => f.revenue)),
-    tim = data && servicesFor(data, mode);
+    tim = data && homeServices(data, mode);
   return (
     <main className="exec-content eo-page rh">
       <header className="rh-head">
