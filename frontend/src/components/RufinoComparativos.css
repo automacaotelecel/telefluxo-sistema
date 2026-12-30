@@ -1,0 +1,554 @@
+.eo-page .rc-base,
+.eo-page .rc-escolha,
+.rh-heading .eo-controls .exec-segment {
+  display: flex;
+  align-items: center;
+  background: white;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 11px;
+  border: 1px solid #dbe2f0;
+}
+.eo-page .rc-base button,
+.rh-heading .eo-controls .exec-segment button {
+  flex: 1;
+  padding: 0 15px;
+  min-height: 34px;
+  border-radius: 8px;
+  background: white;
+  color: #415574;
+  font-size: 13px;
+  font-weight: 700;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.eo-page .rc-base button[aria-pressed='true'],
+.rh-heading .eo-controls .exec-segment button.active {
+  color: #b74700;
+  background: #fff2e7;
+  border-color: #ffc49e;
+}
+.eo-page .rc-escolha {
+  padding: 0 13px;
+  min-height: 42px;
+  gap: 10px;
+  color: #14264a;
+  font-weight: 700;
+  justify-content: center;
+}
+.rc-escolha svg {
+  color: #db5900;
+}
+.eo-page .rc-mobile {
+  display: none;
+}
+.eo-page .rc-growth {
+  width: 100%;
+  text-align: left;
+  background: #f3f6fb;
+  border: 1px solid #e8edf6;
+  border-radius: 12px;
+  display: grid;
+  gap: 11px;
+  padding: 12px 14px;
+  margin: 13px 0 0;
+  color: #14264a;
+}
+.eo-page .rc-growth:hover {
+  background: #eef3fe;
+  border-color: #c3d2ed;
+}
+.rc-growth > span:first-child,
+.rc-head,
+.rc-par h4,
+.rc-par .rc-dif,
+.rc-bar > div:first-child,
+.rc-modal header,
+.rc-mes,
+.rc-chart > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.rc-growth > span:first-child {
+  font-weight: 750;
+  font-size: 13px;
+}
+.rc-dupla {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  font-size: 12px;
+  color: #51647f;
+}
+.rc-dupla > span + span {
+  padding-left: 14px;
+  border-left: 1px solid #dce4f2;
+}
+.eo-page .rc-taxa {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: clamp(17px, 1.45vw, 22px);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  line-height: 1.3;
+}
+.rc-taxa svg {
+  flex-shrink: 0;
+}
+.eo-page .rc-pos,
+.rc-modal .rc-pos {
+  color: #00785a !important;
+}
+.eo-page .rc-neg,
+.rc-modal .rc-neg {
+  color: #bf3143 !important;
+}
+dialog.rc-modal {
+  margin: auto;
+  background: white;
+  color: #0f2141;
+  border: none;
+  border-radius: 24px;
+  width: min(445px, 95vw);
+  max-width: 100vw;
+  padding: 0;
+  max-height: 92vh;
+  max-height: 92dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 15px 70px #081d4833;
+}
+.rc-modal::backdrop {
+  background: #0b224852;
+}
+.rc-painel {
+  padding: 18px 21px calc(21px + env(safe-area-inset-bottom));
+}
+.rc-modal header {
+  margin-bottom: 10px;
+  gap: 2px;
+  flex-wrap: nowrap;
+}
+.rc-modal header h3 {
+  font-size: 19px;
+  line-height: 1.25;
+  letter-spacing: -0.035em;
+  margin: 0;
+  font-weight: 800;
+}
+.rc-modal button {
+  cursor: pointer;
+  font: inherit;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 0;
+}
+.eo-page .rc-modal button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.rc-modal header button,
+.rc-modal .rc-mes button {
+  color: #536886;
+  width: 40px;
+  min-height: 42px;
+  flex-shrink: 0;
+}
+.rc-campos {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.rc-campos > div {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: #495d7b;
+  font-weight: 700;
+}
+.rc-modal .rc-campos button {
+  gap: 8px;
+  width: 100%;
+  border: 1px solid #d7dfed;
+  border-radius: 10px;
+  min-height: 46px;
+  font-size: 15px;
+  color: #112446;
+}
+.rc-modal .rc-campos button[aria-pressed='true'] {
+  border-color: #ff791c;
+  background: #fff7ed;
+  color: #b44600;
+}
+.rc-mes {
+  margin: 15px 0 10px;
+  font-size: 16px;
+}
+.rc-mes strong:first-letter {
+  text-transform: uppercase;
+}
+.rc-dias {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+  row-gap: 2px;
+  font-size: 15px;
+}
+.rc-dias small {
+  font-weight: 600;
+  padding: 7px 0 10px;
+}
+.rc-modal .rc-dias button {
+  height: clamp(34px, 5vh, 45px);
+  min-height: 34px;
+}
+.rc-modal .rc-dias .rc-entre {
+  background: #ffeddb;
+  color: #a94400;
+  font-weight: 700;
+}
+.rc-modal .rc-dias button[aria-pressed='true'] {
+  border-radius: 12px;
+  background: #ce5300;
+  color: white;
+}
+.rc-aviso,
+.rc-resumo aside {
+  background: #f0f4fc;
+  border-radius: 13px;
+  padding: 14px;
+  color: #405575;
+}
+.rc-aviso {
+  margin: 16px 0;
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  font-size: 14px;
+}
+.rc-aviso svg {
+  flex-shrink: 0;
+  color: #1f56a7;
+}
+.rc-modal .rc-aplica {
+  width: 100%;
+  background: #0c1e3f;
+  color: white;
+  border-radius: 12px;
+  min-height: 50px;
+  font-size: 16px;
+  font-weight: 700;
+}
+.rc-modal .rc-sub {
+  font-size: 14px;
+  margin: 0 0 14px;
+}
+.rc-par {
+  padding: 14px;
+  background: #f6f8fc;
+  border-radius: 14px;
+  margin-top: 10px;
+}
+.rc-par h4 {
+  font-size: 16px;
+  margin: 0;
+}
+.rc-par .rc-taxa {
+  font-size: 24px;
+}
+.rc-bar {
+  margin: 12px 0;
+}
+.rc-bar > div:first-child,
+.rc-dif {
+  font-size: 13px;
+  color: #445777;
+}
+.rc-bar b {
+  color: #11264c;
+}
+.rc-bar > div:last-child {
+  border-radius: 8px;
+  background: #e3eaf6;
+  overflow: hidden;
+  margin-top: 5px;
+}
+.rc-bar i {
+  height: 8px;
+  display: block;
+  border-radius: 8px;
+}
+.rc-dif b {
+  font-size: 15px;
+}
+.rc-resumo {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.rc-resumo > div {
+  flex: 1 1 190px;
+  display: grid;
+  gap: 6px;
+}
+.rc-resumo > div + div {
+  border-left: 1px solid #e0e6f0;
+  padding-left: 22px;
+}
+.rc-resumo > div > b {
+  color: #475b7b;
+  font-size: 14px;
+}
+.rc-resumo > div > strong,
+.rc-resumo > div .rc-taxa {
+  font-size: clamp(21px, 2vw, 30px);
+  letter-spacing: -0.05em;
+  font-weight: 800;
+}
+.rc-resumo aside {
+  flex: 1.5 1 270px;
+}
+.rc-resumo aside b {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #142549;
+  font-size: 14px;
+}
+.rc-resumo aside p {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+.rc-resumo .rc-pos,
+.rc-resumo .rc-neg {
+  font-weight: 800;
+  font-size: 15px;
+}
+.rc-cards article {
+  display: flex;
+  flex-direction: column;
+}
+.rc-cards .rc-head .rc-taxa {
+  font-size: 15px;
+  background: #f3f6fb;
+  padding: 5px 9px;
+  border-radius: 16px;
+}
+.rc-cards .rc-chart {
+  margin-top: auto;
+  padding-top: 16px;
+}
+.rc-cards .rc-nota {
+  margin: 8px 0;
+}
+.rc-chart > div:first-child {
+  border-top: 1px solid #e2e9f5;
+  padding: 14px 0;
+  gap: 10px;
+}
+.rc-chart > div:first-child b {
+  margin-right: auto;
+}
+.rc-chart span {
+  font-size: 12px;
+  color: #586e90;
+}
+.rc-chart span:first-letter {
+  color: #a4b6ce;
+}
+.rc-chart span:last-child:first-letter {
+  color: #ff791c;
+}
+.rc-barras {
+  display: flex;
+  align-items: stretch;
+  height: 70px;
+  gap: 3px;
+  margin-bottom: 28px;
+  background: repeating-linear-gradient(to top, #e4eaf5 0, #e4eaf5 1px, transparent 1px, transparent 33.33%);
+}
+.rc-barras > div {
+  flex: 1;
+  position: relative;
+  display: flex;
+  gap: 2px;
+  justify-content: center;
+}
+.rc-barras > div > div {
+  flex: 1;
+  position: relative;
+  max-width: 16px;
+}
+.rc-barras i {
+  display: block;
+  border-radius: 3px 3px 0 0;
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.rc-barras small {
+  position: absolute;
+  bottom: -22px;
+  font-size: 10px;
+}
+.rc-lista {
+  width: 100%;
+  font-size: 13px;
+  white-space: nowrap;
+  border-collapse: collapse;
+}
+.rc-lista :is(td, th) {
+  text-align: right;
+  padding: 9px 1px;
+  border-bottom: 1px solid #e7ecf5;
+}
+.rc-lista :is(td, th):first-child {
+  text-align: left;
+  color: #4d617f;
+}
+.rc-lista th {
+  background: white;
+  position: sticky;
+  top: 0;
+}
+.rc-lista tfoot th {
+  bottom: 0;
+  background: #f4f7fd;
+}
+@media (max-width: 1000px) {
+  .eo-page .rc-mobile {
+    display: block;
+  }
+  .rc-desktop {
+    display: none;
+  }
+  .rc-geral {
+    order: 2;
+    width: 100%;
+  }
+  .rc-base {
+    width: 100%;
+  }
+  .eo-page .rc-base button,
+  .rh-heading .eo-controls .exec-segment button {
+    min-height: 41px;
+  }
+  .eo-page .rc-escolha {
+    flex: 1;
+    white-space: nowrap;
+    min-height: 47px;
+    font-size: 14px;
+  }
+  .eo-page .rc-resumo {
+    gap: 12px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .rc-resumo > div:first-child,
+  .rc-resumo aside {
+    grid-column: 1/-1;
+  }
+  .rc-resumo > div + div {
+    padding: 0;
+    border: none;
+  }
+  .rc-resumo > div {
+    gap: 4px;
+  }
+  .rc-resumo > div:first-child > strong {
+    font-size: 26px;
+  }
+  .rc-resumo .rc-base {
+    margin: 7px 0;
+  }
+  .rc-resumo > div + div > strong,
+  .rc-resumo > div .rc-taxa {
+    font-size: 17px;
+  }
+  .rc-resumo > div > b {
+    font-size: 13px;
+  }
+  .rc-cards.rh-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rc-cards .rc-chart,
+  .rc-cards .rh-real {
+    display: none;
+  }
+  .rc-cards .rh-link {
+    padding-top: 9px;
+    margin-top: 10px;
+  }
+  .eo-page .rc-mobile h3 {
+    font-size: 17px;
+    font-weight: 750;
+    margin: 4px 0 0;
+  }
+  .rc-dupla .rc-taxa {
+    font-size: 21px;
+  }
+}
+@media (max-width: 640px) {
+  dialog.rc-modal {
+    width: 100%;
+    border-radius: 22px 22px 0 0;
+    margin: auto 0 0;
+    max-height: 96dvh;
+  }
+  .rc-painel {
+    padding: 10px 18px calc(18px + env(safe-area-inset-bottom));
+  }
+  .rc-painel:before {
+    content: '';
+    display: block;
+    width: 52px;
+    background: #d1d9e7;
+    height: 4px;
+    border-radius: 4px;
+    margin: 0 auto 9px;
+  }
+  .rc-painel .rc-mes {
+    margin: 9px 0 5px;
+  }
+}
+@media (max-width: 380px) {
+  .rc-painel {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .rc-campos {
+    gap: 6px;
+  }
+  .rc-modal .rc-campos button {
+    font-size: 13px;
+    gap: 4px;
+  }
+  .rc-lista {
+    font-size: 11px;
+  }
+  .rc-resumo > div + div > strong,
+  .rc-resumo > div .rc-taxa {
+    font-size: 15px;
+  }
+  .rc-dupla .rc-taxa {
+    font-size: 17px;
+  }
+  .rc-resumo > div > b {
+    font-size: 12px;
+  }
+  .rc-resumo small {
+    font-size: 11px;
+  }
+  .rc-modal header h3 {
+    font-size: 17px;
+  }
+}

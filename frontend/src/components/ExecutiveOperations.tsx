@@ -17,6 +17,8 @@ import { dateBR, count, money, pct } from './tim/timApi';
 import ExecutiveStores, { withServices, serviceTotals } from './ExecutiveStores';
 import './ExecutiveOperations.css';
 
+import { Calendario } from './RufinoComparativos';
+import type { Intervalo } from './rufinoCompare';
 import RufinoHome, { servicesFor, serviceProjection } from './RufinoHome';
 function delta(v: Value) {
   return <b className={v == null || !v ? '' : v > 0 ? 'eo-up' : 'eo-down'}>{pct(v)}</b>;
@@ -24,6 +26,9 @@ function delta(v: Value) {
 type Props = { userId: string; today: string; name: string; back: () => void };
 type Data = Awaited<ReturnType<typeof loadOperations>>;
 export default function ExecutiveOperations({ userId, today, name }: Props) {
+  const [intervalo, setIntervalo] = useState<Intervalo | null>(null);
+  const [calendario, abrirCalendario] = useState(false);
+  const [liquido, setLiquido] = useState(false);
   const [mode, setMode] = useState<Mode>('month'),
     [year, setYear] = useState(+today.slice(0, 4)),
     [month, setMonth] = useState(+today.slice(5, 7)),
@@ -186,6 +191,8 @@ export default function ExecutiveOperations({ userId, today, name }: Props) {
   const excluded = (ready?.excluded || []).filter((r) => mode !== 'month' || r.month === period);
   const excludedCount = excluded.reduce((a, r) => a + r.records, 0);
   const range = dateBR((mode === 'month' ? period : year + '-01') + '-01') + ' a ' + dateBR(to);
+  const porData = overview && intervalo != null;
+  const selecionado = porData ? 'ytd' : mode;
   const filters = (
     <>
       {' '}
@@ -193,14 +200,23 @@ export default function ExecutiveOperations({ userId, today, name }: Props) {
         {(['month', 'ytd', 'year'] as const).map((key, i) => (
           <button
             key={key}
-            className={mode === key ? 'active' : ''}
-            aria-pressed={mode === key}
-            onClick={() => setMode(key)}
+            className={selecionado === key ? 'active' : ''}
+            aria-pressed={selecionado === key}
+            onClick={() => {
+              if (key === 'ytd') { abrirCalendario(true); return; }
+              setIntervalo(null);
+              setMode(key);
+            }}
           >
-            {['Mês', 'Acumulado', 'Ano'][i]}
+            {['Mês', 'Período', 'Ano'][i]}
           </button>
         ))}
       </div>
+      {porData ? (
+        <button className="rc-escolha" onClick={() => abrirCalendario(true)}>
+          <CalendarDays size={17} />{dateBR(intervalo.de)} até {dateBR(intervalo.ate)}
+        </button>
+      ) : <>
       {mode !== 'year' && (
         <select aria-label="Mês de referência" value={m} onChange={(e) => setMonth(+e.target.value)}>
           {months.slice(0, limit).map((v, i) => (
@@ -216,6 +232,17 @@ export default function ExecutiveOperations({ userId, today, name }: Props) {
           <option key={i}>{maxYear - i}</option>
         ))}
       </select>
+      </>}
+      {calendario && <Calendario
+        inicial={intervalo ?? (year >= 2026 ? { de: period + '-01', ate: current ? today : new Date(Date.UTC(year, m, 0)).toISOString().slice(0,10) } : { de: today.slice(0,7) + '-01', ate: today })}
+        hoje={today}
+        fechar={() => abrirCalendario(false)}
+        aplicar={(p) => {
+          abrirCalendario(false);
+          setIntervalo(p);
+          if (!overview) go(null);
+        }}
+      />}
     </>
   );
   if (overview)
@@ -227,6 +254,11 @@ export default function ExecutiveOperations({ userId, today, name }: Props) {
         live={current ? ready : live}
         name={name}
         filters={filters}
+        userId={userId}
+        revision={revision}
+        intervalo={intervalo}
+        liquido={liquido}
+        setLiquido={setLiquido}
         today={today}
         mode={mode}
         go={go}

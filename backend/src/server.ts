@@ -38,6 +38,7 @@ import os from 'os';
 import { contractRoutes } from './modules/clark/contracts/contract.routes'; // A rota da nova IA de contrato - claude
 import multer from 'multer';
 import { createMotorolaRoutes } from './modules/motorola/motorola.routes';
+import { criarComparativoRufino } from './modules/rufino/rufino.routes';
 import { createFinanceiroRoutes } from './modules/financeiro/financeiro.routes';
 import {
   analisarPrecosOnlineController,
@@ -575,6 +576,20 @@ app.use('/api/motorola', createMotorolaRoutes({
   prisma
 }));
 
+app.use('/api/diretoria/comparativo', criarComparativoRufino({
+  pasta: DATABASE_DIR,
+  hoje: getBrazilTodayIso,
+  usuario: (id) => prisma.user.findUnique({
+    where: { id },
+    select: { password: true, department: true, status: true }
+  }),
+  motorola: (de, ate) => prisma.$queryRawUnsafe<{ dia: string; centavos: bigint | number }[]>(
+    `SELECT period_key AS dia, amount_cents AS centavos
+     FROM motorola_manual_revenue
+     WHERE period_type = 'daily' AND period_key BETWEEN ? AND ?
+     ORDER BY period_key`, de, ate
+  )
+}));
 
 // OPERAÇÃO TIM
 app.use('/api/tim', createTimRoutes({

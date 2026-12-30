@@ -474,6 +474,11 @@ export async function loadOperations(userId: string, today: string, period: stri
       refund: extra?.dayRefund ?? null,
     },
     ops: [samsung, t, moto],
+    growthSales: [sales, tr],
+    motoPeriodo: {
+      mes: !!mo?.asOf && mo.asOf.startsWith(period),
+      ano: !!ya?.asOf && (ya.method === 'annual' || manualMonths.filter(r => r.month <= period).length === +period.slice(-2)),
+    },
     services: services?.rows || [],
     warnings,
     samsungDays,

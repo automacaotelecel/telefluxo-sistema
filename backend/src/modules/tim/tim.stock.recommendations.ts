@@ -28,7 +28,7 @@ export async function stockSuggestions(db:StockDB,scope:Scope,mode:'remanejament
   const soldRows=await db.all(`SELECT store,product_code,MAX(product) AS product,MAX(category) AS category,
       COALESCE(NULLIF(MAX(area),''),'SEM AREA') AS area,
       SUM(CASE WHEN order_type IN ('VENDA','DEVOLUCAO') THEN quantity ELSE 0 END) AS sold
-      FROM tim_sales WHERE ${sw.sql} AND date>=? AND date<=? AND TRIM(COALESCE(product_code,''))<>''
+      FROM tim_sales WHERE ${sw.sql} ${includeChip?"":"AND UPPER(TRIM(COALESCE(category,''))) NOT IN ('CHIP','CHIPS')"} AND date>=? AND date<=? AND TRIM(COALESCE(product_code,''))<>''
       GROUP BY store,product_code`,...sw.args,from,cutoff);
   type StoreProduct={store:string;code:string;product:string;model:string;category:string;area:string;stock:number;sold:number};
   const byCode=new Map<string,Map<string,StoreProduct>>();
@@ -47,9 +47,9 @@ export async function stockSuggestions(db:StockDB,scope:Scope,mode:'remanejament
     const locations=[...storesMap.values()];
     const destinations=locations.filter(r=>!isCD(r.store)&&r.sold>0).map(r=>{
       const daily=r.sold/observedDays,coverage=daily>0?r.stock/daily:999;
-      const target=Math.max(2,Math.ceil(daily*15));
+      const target=Math.max(mode==='malote'?1:2,Math.ceil(daily*15));
       const critical=r.stock<=1||coverage<10;
-      return {...r,need:critical?int(target-r.stock):0,coverage};
+      return {...r,need:(mode==='malote'||critical)?int(target-r.stock):0,coverage};
     }).filter(x=>x.need>0).sort((a,b)=>(a.stock===0?-1:0)-(b.stock===0?-1:0)||b.sold-a.sold);
     const donors=locations.filter(r=>mode==='malote'?isCD(r.store):!isCD(r.store)).map(r=>{
       const daily=r.sold/observedDays,coverage=daily>0?r.stock/daily:999;
@@ -57,6 +57,8 @@ export async function stockSuggestions(db:StockDB,scope:Scope,mode:'remanejament
       const surplus=mode==='malote'?int(r.stock):r.sold<=0?int(r.stock-reserve):coverage>45?int(r.stock-reserve):0;
       return {...r,reserve,surplus};
     }).filter(x=>x.surplus>0).sort((a,b)=>b.surplus-a.surplus);
+    for(let round=0;round<1000;round++){
+      let moved=false;
     for(const receiver of destinations){
       for(const donor of donors){
         if(receiver.need<=0)break;
@@ -64,7 +66,7 @@ export async function stockSuggestions(db:StockDB,scope:Scope,mode:'remanejament
         // Sem região consolidada confiável, não recomende transferência entre áreas.
         if(receiver.area==='SEM AREA'||donor.area==='SEM AREA'||normalize(receiver.area)!==normalize(donor.area))continue;
         if(filterStore&&donor.store!==filterStore&&receiver.store!==filterStore)continue;
-        const quantity=Math.min(donor.surplus,receiver.need,receiver.stock===0?2:1);
+        const quantity=Math.min(donor.surplus,receiver.need,mode==='malote'?1:receiver.stock===0?2:1);
         if(quantity<=0)continue;
         const originStock=int(donor.stock),destinationStock=int(receiver.stock);
         if(originStock-quantity<donor.reserve)continue;
@@ -73,8 +75,10 @@ export async function stockSuggestions(db:StockDB,scope:Scope,mode:'remanejament
           from:donor.store,to:receiver.store,quantity,originStock,originAfter:originStock-quantity,reserve:donor.reserve,
           destinationStock,destinationAfter:destinationStock+quantity,sales30:receiver.sold,priority,area:receiver.area,
           note:`Estimativa baseada em ${observedDays} dias de vendas. Confirmar estoque físico, SKU e logística antes de movimentar.`});
-        donor.stock-=quantity;donor.surplus-=quantity;receiver.stock+=quantity;receiver.need-=quantity;
+        donor.stock-=quantity;donor.surplus-=quantity;receiver.stock+=quantity;receiver.need-=quantity; moved=true; break;
       }
+    }
+    if(!moved)break;
     }
   }
   all.sort((a,b)=>({CRITICA:3,ALTA:2,MEDIA:1}[b.priority]-{CRITICA:3,ALTA:2,MEDIA:1}[a.priority])||b.sales30-a.sales30||a.product.localeCompare(b.product,'pt-BR'));

@@ -1,3 +1,5 @@
+import {figure,forecast,serviceFigures,useServiceValues,type Figure} from './timHomeFigures';
+import TimProductRanking from './TimProductRanking';
 import TimSellers from './TimSellers';
 import TimUserAdmin from './TimUserAdmin';
 import PushNotificationSettings from '../PushNotificationSettings';
@@ -10,16 +12,17 @@ import TimAnnualCompact from './TimAnnualCompact';
 import type { AnnualResult } from './TimAnnualCompact';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Activity, ArrowLeft, ArrowRight, BarChart3, Building2, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Download, LayoutDashboard, LogOut, Menu, MapPin, Package, RefreshCw, Search, ShoppingBag, Signal, SlidersHorizontal, Smartphone, TrendingUp, Users, X } from 'lucide-react';
+import { Activity, ArrowLeft, BarChart3, Building2, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Download, LayoutDashboard, LogOut, Menu, MapPin, Package, RefreshCw, Search, ShoppingBag, Signal, SlidersHorizontal, Smartphone, TrendingUp, Users, X, Truck, BrainCircuit, PackageX } from 'lucide-react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis, PieChart, Pie } from 'recharts';
 import { canReturnToMain, timGet, money, count, n, pct, shortMoney, monthName, monthEnd, dateBR, storeName, label, exportRows } from './timApi';
 import type { Kind, View, Metadata, Report, Group, Metric, Row, Period } from './timApi';
 import './tim.css';
 import './timEnhancements.css';
+import './timRegional.css';
 
 const COLORS=['#002198','#EB0028','#16A3D8','#0D947B','#7953D2','#E8A521','#4368E4','#64748B'];
-const MENU=[{id:'home',name:'Painel executivo',icon:LayoutDashboard},{id:'sales',name:'Vendas mensais',icon:ShoppingBag},{id:'sellers',name:'Lojas e vendedores',icon:Building2},{id:'annual',name:'Vendas anuais',icon:CalendarDays},{id:'services',name:'Serviços',icon:Signal},{id:'stock',name:'Estoque',icon:Package},{id:'users',name:'Equipe TIM',icon:Users}] as const;
-const TITLES:Record<View,string>={sellers:'Lojas e vendedores',home:'Painel executivo',sales:'Vendas mensais',annual:'Vendas anuais',services:'Serviços',stock:'Estoque',users:'Equipe TIM'};
+const MENU=[{id:'home',name:'Painel executivo',icon:LayoutDashboard},{id:'sales',name:'Vendas mensais',icon:ShoppingBag},{id:'sellers',name:'Lojas e vendedores',icon:Building2},{id:'annual',name:'Vendas anuais',icon:CalendarDays},{id:'services',name:'Serviços',icon:Signal},{id:'stock',name:'Estoque',icon:Package},{id:'moves',name:'Malote e Remanejamento',icon:Truck},{id:'smart',name:'Estoque inteligente',icon:BrainCircuit},{id:'risk',name:'Risco de Ruptura',icon:PackageX},{id:'users',name:'Equipe TIM',icon:Users}] as const;
+const TITLES:Record<View,string>={ranking:'Ranking de produtos',sellers:'Lojas e vendedores',home:'Painel executivo',sales:'Vendas mensais',annual:'Vendas anuais',services:'Serviços',stock:'Estoque',moves:'Malote e Remanejamento',smart:'Estoque inteligente',risk:'Risco de Ruptura',users:'Equipe TIM'};
 const mainMetric:Record<Kind,string>={sales:'revenue',services:'records',stock:'quantity'};
 const fmt=(kind:Kind,v:unknown)=>kind==='sales'?money(v):count(v);
 const monthLabels=['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
@@ -98,8 +101,6 @@ function StockKPIs({r}:{r:Report}){
  const m=r.summary;
  return <div className="tf-tim-stock-kpis">
   <KPI title="Saldo total" value={count(m.quantity)} sub={`${count(m.skus)} códigos de produto`} icon={Package}/>
-  <KPI title="Novos disponíveis" value={count(m.available_quantity)} sub={`${count(m.available_devices)} aparelhos disponíveis`} icon={Smartphone} tone="green"/>
-  <KPI title="Outros depósitos" value={count(m.unavailable_quantity)} sub={`${count(m.defective_quantity)} devolvidos/defeito`} icon={CircleAlert} tone="amber"/>
   <div className="tf-tim-stock-financial"><div className="tf-tim-stock-financial-head"><span>VALORES DO ESTOQUE</span><TrendingUp size={17}/></div><div className="tf-tim-stock-financial-values"><div><small>Valor em custo</small><strong>{money(m.cost_total)}</strong></div><div><small>Valor potencial de venda</small><strong>{money(m.sale_value)}</strong></div></div></div>
  </div>;
 }
@@ -133,10 +134,6 @@ function OperationalIndicators({r}:{r:Report}){
   const items=[{label:'Aparelhos vendidos',value:count(m.devices),icon:Smartphone},{label:'Vendedores ativos',value:count(activeSellers),icon:Users},{label:'Ticket bruto',value:n(m.orders)>0?money(n(m.gross_sales)/n(m.orders)):'—',icon:TrendingUp},{label:'Filiais com vendas',value:count(m.stores),icon:Building2}];
   return <Panel title="Indicadores de vendas" eyebrow="VISÃO OPERACIONAL"><div className="tf-tim-operational-grid">{items.map(({label,value,icon:Icon})=><div key={label}><span><Icon size={13}/>{label}</span><b>{value}</b></div>)}</div>{best&&<div className="tf-tim-best"><div><small>DESTAQUE DO PERÍODO</small><b>{storeName(best.name)}</b></div><strong>{money(best.revenue)}</strong></div>}</Panel>;
 }
-function CategoryBars({rows}:{rows:Group[]}){
- const metric='revenue', sorted=[...rows].sort((a,b)=>n(b[metric])-n(a[metric])), max=Math.max(1,...sorted.map(r=>Math.abs(n(r[metric]))));
- return <Panel title="Faturamento por categoria" eyebrow="CATEGORIAS">{sorted.length?<div className="tf-tim-category-list">{sorted.map(r=><div key={r.name}><div><span>{label(r.name)}</span><b>{money(r.revenue)}</b></div><div className="tf-tim-track"><i style={{width:`${Math.abs(n(r.revenue))/max*100}%`,background:n(r.revenue)<0?'#EB0028':'#003BD4'}}/></div></div>)}</div>:<Empty/>}</Panel>;
-}
 type Col={key:string;name:string;format?:(v:unknown,r:any)=>string;numeric?:boolean};
 const col=(key:string,name:string,format?:(v:unknown,r:any)=>string,numeric=false):Col=>({key,name,format,numeric});
 const cash=(key:string,name:string)=>col(key,name,money,true), num=(key:string,name:string)=>col(key,name,count,true);
@@ -154,15 +151,6 @@ function monthlyTrend(r:Report|undefined|null,month:string,custom=false,metric='
  const elapsed=p?Number(p.last.slice(-2)):0;
  return p&&p.first.endsWith('-01')&&elapsed>0&&typeof value==='number'?value*Number(monthEnd(month).slice(-2))/elapsed:null;
 }
-function annualTrend(r:Report|null,month:string,metric='revenue'):number|null {
- if(!r||!month)return null;
- const year=month.slice(0,4), selected=Number(month.slice(-2));
- const periods=r.periods.filter(p=>p.month.startsWith(year+'-')&&p.month<=month).sort((a,b)=>a.month.localeCompare(b.month));
- if(periods.length!==selected||!periods.every((p,i)=>Number(p.month.slice(-2))===i+1&&p.first.endsWith('-01')&&(i===periods.length-1||p.last===monthEnd(p.month))))return null;
- const value=r.summary[metric],last=periods[periods.length-1];
- const days=(Date.parse(last.last)-Date.parse(`${year}-01-01`))/86400000+1,yearDays=(Date.parse(`${Number(year)+1}-01-01`)-Date.parse(`${year}-01-01`))/86400000;
- return days>0&&typeof value==='number'?value*yearDays/days:null;
-}
 function rowMonthlyTrend(value:unknown, month:string, periods:Period[], custom=false):number|null {
  if(custom||!month||typeof value!=='number') return null;
  const p=periods.find(x=>x.month===month);
@@ -172,7 +160,7 @@ function rowMonthlyTrend(value:unknown, month:string, periods:Period[], custom=f
  return elapsed>0?value*totalDays/elapsed:null;
 }
 function brazilToday(){const d=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const get=(t:string)=>d.find(p=>p.type===t)?.value||'';return `${get('year')}-${get('month')}-${get('day')}`;}
-function summaryQuery(filters:Filters,from:string,to:string){return `${buildQuery('sales',filters,from,to)}&summaryOnly=true`;}
+
 function MonthlySales({r,month,custom,query,setPage}:{r:Report;month:string;custom:boolean;query:string;setPage:(v:number)=>void}){
  const [tab,setTab]=useState('overview');
  const [clickedDay,setClickedDay]=useState('');
@@ -213,12 +201,11 @@ function StockIntelligence({rows,query}:{rows:Group[];query:string}){
   const {downloadTimExcel,excelColumn}=await import('./timExcel');
   downloadTimExcel({filename:`TIM_Estoque_Inteligente_${mode}`,title:'TELECEL | TIM — Estoque inteligente',filters:{...Object.fromEntries(params),visao:mode,familias:filtered.length},sheets:[{name:'Aparelhos e capas',rows:filtered,columns:[excelColumn('name','Família / aparelho'),excelColumn('store','Filial'),excelColumn('devices','Aparelhos','number'),excelColumn('cases','Capas','number'),excelColumn('accessories','Acessórios','number'),excelColumn('coverage','Capas / aparelhos (%)','number'),excelColumn('oldest','Entrada mais antiga'),excelColumn('device_models','Modelos'),excelColumn('case_items','Tipos de capa')]}]});
  }catch(e){setErr(errorText(e));}finally{setBusy(false);}};
- return <Panel title="Estoque inteligente" sub="Aparelhos e capas por família e filial — selecione a visão." action={<button className="tf-tim-secondary" onClick={exportSmart} disabled={busy||!groups.length}><Download size={15}/>{busy?'Exportando...':'Excel inteligente'}</button>}>
+ return <Panel title="Estoque inteligente" action={<button className="tf-tim-secondary" onClick={exportSmart} disabled={busy||!groups.length}><Download size={15}/>{busy?'Exportando...':'Excel inteligente'}</button>}>
   <div className="tf-tim-smart-modebar"><div className="tf-tim-smart-modes" role="group" aria-label="Tipo de produto">
    {([['ambos','Visão geral'],['aparelhos','Por aparelho'],['capas','Por capa']] as const).map(([key,text])=><button key={key} type="button" onClick={()=>setMode(key)} className={mode===key?'active':''} aria-pressed={mode===key}>{text}</button>)}
   </div><small>{groups.length} famílias no filtro</small></div>
   {!!err&&<p className="tf-tim-inline-error">{err}</p>}
-  <p className="tf-tim-smart-guide">Azul: composição normal · Vermelho: aparelhos com menos capas · Roxo: capas sem aparelhos na filial · Verde: capas suficientes. A relação é por família/modelo; confirme compatibilidade exata do acessório antes de movimentar.</p>
   {!groups.length?<Empty text="Nenhuma família encontrada para os filtros aplicados."/>:<div className="tf-tim-smart-grid">{groups.map(group=>{
     const deficient=group.devices>group.cases,orphan=group.devices===0&&group.cases>0;
     const tone=orphan?'smart-cases':deficient?'smart-gap':group.devices>0?'smart-surplus':'';
@@ -233,7 +220,6 @@ function StockIntelligence({rows,query}:{rows:Group[];query:string}){
 function Stock({r,query,setPage,store,onStore,stores}:{r:Report;query:string;setPage:(v:number)=>void;store:string;onStore:(v:string)=>void;stores:string[]}) {
   const [tab,setTab]=useState('stores');
   const [drill,setDrill]=useState<{dimension:'deposit'|'brand';name:string}|null>(null);
-  const includeChip=new URLSearchParams(query).get('include_chip')!=='false';
   const g=r.groups;
   const rows=[...(g.stores||[])].sort((a,b)=>n(b.quantity)-n(a.quantity)||a.name.localeCompare(b.name,'pt-BR'));
   const storeGroups=Array.from(rows.reduce((map,row)=>{const area=String(row.area||'SEM AREA');const list=map.get(area)||[];list.push(row);map.set(area,list);return map;},new Map<string,Group[]>())).sort(([a],[b])=>a.localeCompare(b,'pt-BR'));
@@ -248,7 +234,7 @@ function Stock({r,query,setPage,store,onStore,stores}:{r:Report;query:string;set
       <div className="tf-tim-grid-2"><Mix kind="stock" rows={g.categories||[]} title="Categorias"/><Ranking kind="stock" rows={g.deposits||[]} title="Depósitos" limit={Infinity} scrollHeight={420} onSelect={name=>setDrill({dimension:'deposit',name})}/></div>
       <Detail key={store} kind="stock" r={r} query={query} setPage={setPage}/>
     </>:<>
-      <Tabs value={tab} onChange={setTab} items={[['stores','Por filial'],['overview','Visão geral'],['smart','Estoque inteligente'],['moves','Remanejamento / Malote'],['products','Produtos'],['deposits','Depósitos'],['details','Estoque detalhado']]}/>
+      <Tabs value={tab} onChange={setTab} items={[['stores','Por filial'],['overview','Visão geral'],['products','Produtos'],['deposits','Depósitos'],['details','Estoque detalhado']]}/>
       {tab==='stores'&&<Panel title="Estoque por filial" action={<span className="tf-tim-store-count">{rows.length} / {stores.length} filiais</span>}>
         {rows.length?<div className="tf-tim-stock-groups">{storeGroups.map(([area,branches])=><section className="tf-tim-stock-group" key={area}><header><MapPin size={15}/><strong>{label(area)}</strong><span>{branches.length} {branches.length===1?'filial':'filiais'}</span><b>{count(branches.reduce((sum,r)=>sum+n(r.quantity),0))} un.</b></header><div className="tf-tim-store-grid">{branches.map(row=><button className="tf-tim-store-card" key={row.name} type="button" onClick={()=>select(row.name)} title={`Abrir estoque: ${storeName(row.name)}`}>
           <div className="tf-tim-store-card-head"><span className="tf-tim-store-icon"><Building2 size={18}/></span><strong>{storeName(row.name)}</strong><ChevronRight size={17}/></div>
@@ -257,8 +243,6 @@ function Stock({r,query,setPage,store,onStore,stores}:{r:Report;query:string;set
         </button>)}</div></section>)}</div>:<Empty/>}
       </Panel>}
       {tab==='overview'&&<><div className="tf-tim-grid-wide"><Ranking kind="stock" rows={rows} title="Estoque por filial" limit={Infinity} scrollHeight={560}/><Mix kind="stock" rows={g.categories||[]} title="Composição do estoque"/></div><div className="tf-tim-grid-2"><Ranking kind="stock" rows={g.deposits||[]} title="Saldos por depósito" limit={Infinity} scrollHeight={420} onSelect={name=>setDrill({dimension:'deposit',name})}/><Ranking kind="stock" rows={g.brands||[]} title="Saldos por fabricante" limit={Infinity} scrollHeight={420} onSelect={name=>setDrill({dimension:'brand',name})}/></div></>}
-      {tab==='smart'&&<><TimStockInsights query={query}/><StockIntelligence rows={(g.smart||[]) as Group[]} query={query}/></>}
-      {tab==='moves'&&<TimStockSuggestions store={store} includeChip={includeChip}/> }
       {tab==='products'&&<Panel title="Estoque por código de produto" sub="250 maiores saldos"><DataTable maxHeight={650} rows={g.products||[]} columns={[col('code','Código'),col('name','Modelo'),num('quantity','Saldo'),num('available_quantity','Disponível'),cash('cost_total','Custo'),cash('sale_value','Valor potencial')]}/></Panel>}
       {tab==='deposits'&&<SummaryTable kind="stock" rows={g.deposits||[]} title="Posição por depósito" groupLabel="Depósito"/>}
       {tab==='details'&&<Detail kind="stock" r={r} query={query} setPage={setPage}/>}
@@ -336,6 +320,62 @@ function useHomeScopedReport(kind:'services'|'stock',query:string,storeScope:str
   },[kind,query,storeScope,enabled,refresh,key]);
   return {data:enabled&&state.key===key?state.data:null,error:enabled&&state.key===key?state.error:'',loading:enabled&&state.key!==key};
 }
+function dailyChange(value:number,base:number|undefined){
+ if(base==null||base<=0)return null;
+ return Math.round((value-base)*1000/base)/10;
+}
+function previousDay(date:string){
+ return new Date(Date.parse(date)-86400000).toISOString().slice(0,10);
+}
+function AmountCard({title,amount,caption,primary=false,detail=false}:{
+ title:string;amount:Figure;caption:string;primary?:boolean;detail?:boolean
+}){
+ const areas=['DF','GO','PA',...Array.from(amount.areas.keys()).filter(k=>!['DF','GO','PA'].includes(k))];
+ return <article className={'tx-tile'+(primary?' tx-primary':'')}>
+   <h4>{title}</h4>
+   <div className={'tx-inside'+(detail?' tx-only':'')}>
+    {!detail&&<div className="tx-value"><strong>{money(amount.total)}</strong><small>{caption}</small></div>}
+    <div className="tx-list">
+     {areas.map(key=>{
+       const value=amount.total==null?null:amount.areas.get(key)??0;
+       const share=value!=null&&amount.total!=null&&amount.total>0?value*100/amount.total:null;
+       return <div className="tx-row" key={key}>
+         <span>{key==='PA'?'PARÁ':key}</span>
+         <b>{money(value)}</b>
+         {share!=null&&<small title="Participação por área" aria-label={`Participação por área: ${share.toFixed(1)}%`}>{share.toLocaleString('pt-BR',{maximumFractionDigits:1})}%</small>}
+       </div>;
+     })}
+    </div>
+   </div>
+ </article>;
+}
+function DailySales({rows,partial,last}:{rows:Group[];partial:boolean;last?:string}){
+ const data=rows.map((r,i)=>{
+   const prev=rows[i-1];
+   const pending=partial&&r.name===last;
+   const delta=!pending&&prev&&prev.name===previousDay(r.name)?dailyChange(n(r.revenue),n(prev.revenue)):null;
+   return {date:dateBR(r.name).slice(0,5),amount:n(r.revenue),delta,pending};
+ });
+ return <Panel title="Faturamento diário" eyebrow="EVOLUÇÃO DAS VENDAS" sub="Variação em relação ao dia anterior">
+   <div className="tx-key"><span>↑ Alta</span><span>↓ Queda</span><span>Estável ou sem comparação</span>{partial&&<span>Última data parcial</span>}</div>
+   {!data.length?<Empty/>:<div className="tf-tim-chart"><ResponsiveContainer width="100%" height="100%">
+     <BarChart data={data} margin={{top:16,right:12,left:0,bottom:6}}>
+       <CartesianGrid vertical={false} stroke="#e3eaf4" strokeDasharray="3 4"/>
+       <XAxis dataKey="date" tick={{fontSize:11}} tickLine={false} axisLine={false} minTickGap={12}/>
+       <YAxis width={68} tickFormatter={v=>shortMoney(n(v))} tick={{fontSize:11}} tickLine={false} axisLine={false}/>
+       <Tooltip cursor={{fill:'#eef4fc'}} content={({active,payload})=>{
+         const item=payload?.[0]?.payload as typeof data[number]|undefined;
+         return active&&item?<div className="tx-tip">{item.date}{item.pending?' · Parcial':''}<strong>{money(item.amount)}</strong>
+         {item.delta!=null&&<b className={item.delta>0?'tx-up':item.delta<0?'tx-down':''}>{pct(item.delta)} vs. dia anterior</b>}</div>:null;
+       }}/>
+       <Bar dataKey="amount" radius={[5,5,0,0]} maxBarSize={36} isAnimationActive={false}>
+         {data.map(d=><Cell key={d.date} fill={d.pending?'#d79620':(d.delta??0)>0?'#079668':(d.delta??0)<0?'#dd5360':'#2659c4'}/>)}
+       </Bar>
+     </BarChart>
+   </ResponsiveContainer></div>}
+ </Panel>;
+}
+
 function Overview({meta,month,refresh,onView,filters,onFilter}:{meta:Metadata;month:string;refresh:number;onView:(v:View,f?:Filters)=>void;filters:Filters;onFilter:(f:Filters)=>void}){
  const today=brazilToday(),currentMonth=today.slice(0,7);
  const f=month?`${month}-01`:'',t=month?monthEnd(month):'';
@@ -348,7 +388,7 @@ function Overview({meta,month,refresh,onView,filters,onFilter}:{meta:Metadata;mo
  const serviceFilters={...baseFilter,store:filters.store,area:filters.area,seller:filters.seller,status:filters.status,category:serviceCategory,liquid:filters.liquid};
  const inventoryFilters={...baseFilter,store:filters.store,area:filters.area,category:stockCategory,brand:stockBrand,stockAge,available:filters.available};
  const s=useReport('sales',buildQuery('sales',salesFilters,f,end),!!month,refresh);
- const day=useReport('sales',summaryQuery(salesFilters,today,today),!!month,refresh);
+ const day=useReport('sales',buildQuery('sales',salesFilters,today,today)+'&homeAreas=1',!!month,refresh);
  const annualYear=month.slice(0,4);
  const [annualState,setAnnualState]=useState<{year:string;data:AnnualResult|null;error:string}>({year:'',data:null,error:''});
  useEffect(()=>{
@@ -366,7 +406,7 @@ function Overview({meta,month,refresh,onView,filters,onFilter}:{meta:Metadata;mo
  const annualScopeCompatible=!(filters.seller||filters.category||filters.coordinator||filters.liquid||filters.search);
  const annualMonths=(annualData?.months||[]).filter(x=>x.month<=month).sort((a,b)=>a.month.localeCompare(b.month));
  const annualLast=annualMonths[annualMonths.length-1];
- const annualRows=annualScopeCompatible?(annualData?.rows||[]).filter(r=>r.month<=month&&(!filters.store||r.store===filters.store)&&(!filters.area||r.area===filters.area)):[];
+ const annualRows=useMemo(()=>annualScopeCompatible?(annualData?.rows||[]).filter(r=>r.month<=month&&(!filters.store||r.store===filters.store)&&(!filters.area||r.area===filters.area)):[],[annualScopeCompatible,annualData,month,filters.store,filters.area]);
  const annualCurrentRevenue=annualData&&annualScopeCompatible?annualRows.reduce((sum,r)=>sum+r.revenue,0):null;
  const annualMonthsComplete=annualMonths.length>0&&annualMonths.every((m,i)=>m.month===`${annualYear}-${String(i+1).padStart(2,'0')}`);
  const annualElapsed=annualLast?Math.floor((Date.parse(annualLast.last_date+'T00:00:00Z')-Date.UTC(Number(annualYear),0,1))/86400000)+1:0;
@@ -387,6 +427,7 @@ function Overview({meta,month,refresh,onView,filters,onFilter}:{meta:Metadata;mo
  const todayCovered=meta.datasets.sales.periods.some(p=>p.month===currentMonth&&p.last>=today);
  const dayValue=day.data&&todayCovered?day.data.summary.revenue:null;
  const cutoff=ss?s.data?.periods.find(p=>p.month===month)?.last:undefined;
+ const partial=Boolean(cutoff&&(cutoff>=today||cutoff<t));
  const loadNovember = useCallback(async (from: string, to: string, signal: AbortSignal) => {
    const query = buildQuery('sales', filters, from, to);
    const report = await timGet<Report>(`report?${query}`, signal);
@@ -398,7 +439,38 @@ function Overview({meta,month,refresh,onView,filters,onFilter}:{meta:Metadata;mo
  }, [filters]);
  const activeStockFilters=!!(stockCategory||stockBrand||stockAge||filters.available);
  const advancedFilterCount=[filters.seller,filters.category,serviceCategory,filters.status,stockCategory,stockBrand,stockAge].filter(Boolean).length+(filters.available?1:0);
+ const [servicesMode,setServicesMode]=useState(false);
+ const [filtersOpen,setFiltersOpen]=useState(false);
+ const serviceQuery=new URLSearchParams({to:end,today,seller:filters.seller,category:serviceCategory,status:filters.status,liquid:String(filters.liquid)});
+ const amounts=useServiceValues(serviceQuery.toString(),refresh,!!month);
+ const services=useMemo(()=>serviceFigures(amounts?.data,month,today,filters.store,filters.area,effectiveScope,
+   annualData?.rows||[],meta.datasets.services.periods),
+   [amounts?.data,month,today,filters.store,filters.area,effectiveScope,annualData,meta.datasets.services.periods]);
+ const sales=useMemo(()=>{
+   const byArea=(report:Report|null,total:number|null)=>figure((report?.groups.areas||[]).map(r=>({area:r.name,value:r.revenue})),total);
+   const actual=byArea(s.data,ss?.revenue??null);
+   const ytd=figure(annualRows.map(r=>({area:r.area,value:r.revenue})),annualCurrentRevenue);
+   return {day:byArea(day.data,dayValue??null),actual,cut:cutoff,
+     monthly:forecast(actual,cutoff?Number(t.slice(-2))/Number(cutoff.slice(-2)):null,projection),
+     annual:forecast(ytd,annualElapsed?annualDays/annualElapsed:null,annualProjection)};
+ },[s.data,day.data,dayValue,ss,cutoff,t,annualRows,annualCurrentRevenue,annualElapsed,annualDays,annualProjection,projection]);
+ const chosen=servicesMode?services:sales;
+ const heading=servicesMode?'Serviços':'Faturamento';
+ const todayTotal=sales.day.total==null||services.day.total==null?null:(Math.round(sales.day.total*100)+Math.round(services.day.total*100))/100;
+ const activeCount=advancedFilterCount+[filters.store,filters.coordinator,filters.area,filters.search,filters.liquid].filter(Boolean).length;
+ const through=chosen.cut?'Até '+dateBR(chosen.cut).slice(0,5):monthName(month);
  return <>
+   <div className="tx-tools">
+    <h3>{heading} por região</h3>
+    <button type="button" className="tx-switch" role="switch" aria-label="Exibir serviços por região"
+      aria-checked={servicesMode} onClick={()=>setServicesMode(v=>!v)}>
+      <span>Faturamento</span><i aria-hidden="true"/><span>Serviços</span>
+    </button>
+    <button type="button" className="tx-filter" aria-controls="tim-home-filter-panel" aria-expanded={filtersOpen}
+     title="Filtros de análise" aria-label={'Filtros de análise'+(activeCount?' · '+activeCount+' ativos':'')}
+     onClick={()=>setFiltersOpen(v=>!v)}><SlidersHorizontal size={18}/>{activeCount>0&&<b>{activeCount}</b>}</button>
+   </div>
+   <div id="tim-home-filter-panel" hidden={!filtersOpen}>
    <div className="tf-tim-filters tf-tim-home-filters">
      <div className="tf-tim-home-filter-heading">
        <div className="tf-tim-filter-title"><SlidersHorizontal size={15}/><span>Filtros de análise</span></div>
@@ -433,32 +505,38 @@ function Overview({meta,month,refresh,onView,filters,onFilter}:{meta:Metadata;mo
        </details>
      </div>
    </div>
-   {errors.length>0&&<div className="tf-tim-error"><CircleAlert size={18}/>{errors[0]}</div>}
    <div className="tf-tim-export-action"><TimExcelButton kind="sales" query={buildQuery('sales',salesFilters,f,end)} enabled={Boolean(s.data?.total)}/></div>
-   <div className="tf-tim-home-summary-head">
-     <div><span>VISÃO CONSOLIDADA</span><h2>Resultados da operação</h2><p>{monthName(month)} · Faturamento, serviços e estoque</p></div>
-     <div className="tf-tim-home-shortcuts">
-       <button type="button" onClick={()=>onView('sales')}>Ver vendas <ArrowRight size={14}/></button>
-       <button type="button" onClick={()=>onView('services')}>Serviços <ArrowRight size={14}/></button>
-       <button type="button" onClick={()=>onView('stock')}>Estoque <ArrowRight size={14}/></button>
+   </div>
+   {(errors.length>0||amounts?.error)&&<div className="tf-tim-error"><CircleAlert size={18}/>{errors[0]||amounts?.error}</div>}
+   <div className="tx-frame"><section className="tx-board" aria-label="Resultados da operação">
+    <article className="tx-tile tx-today">
+     <h4>Hoje <small>{dateBR(today).slice(0,5)}</small></h4>
+     <div className="tx-list">
+      <div className="tx-row"><span>Faturamento</span><b>{money(sales.day.total)}</b></div>
+      <div className="tx-row"><span>{services.feesOnly?"Comissões":services.dayPartial?"Serviços · parcial":"Serviços"}</span><b>{money(services.day.total)}</b></div>
+      <div className="tx-row"><span>Fat. + Serviços</span><b>{money(todayTotal)}</b></div>
      </div>
-   </div>
-   <div className="tf-tim-overview-cards home-kpis tim-executive-kpis">
-    <section className="tf-tim-overview-card tim-executive-card tim-executive-today"><div><span>Vendas do dia</span><ShoppingBag size={21}/></div><strong>{money(dayValue)}</strong><p>{dateBR(today)} · {todayCovered?'realizado hoje':'Sem carga de hoje'}</p></section>
-    <section className="tf-tim-overview-card tim-executive-card tim-executive-primary"><div><span>Faturamento do mês</span><ShoppingBag size={21}/></div><strong>{money(ss?.revenue)}</strong><p>Faturamento gerencial · {monthName(month)}</p></section>
-    <section className="tf-tim-overview-card tim-executive-card"><div><span>Tendência mês</span><BarChart3 size={21}/></div><strong>{money(projection)}</strong><p>{cutoff?`Posição ${dateBR(cutoff)}`:'—'}</p></section>
-    <section className="tf-tim-overview-card tim-executive-card"><div><span>Tendência ano</span><Activity size={21}/></div><strong>{money(annualProjection)}</strong><p>{annualProjection==null?'Histórico anual insuficiente':`Realizado: ${money(annualCurrentRevenue)}`}</p></section>
-    <section className="tf-tim-overview-card tim-executive-card tim-executive-operations"><div><span>Operação comercial</span><Signal size={21}/></div><div className="tim-mini-grid"><button type="button" disabled={scoped&&(!scopeReady||scopeNames.length!==1)} onClick={()=>onView('services',{...serviceFilters,store:scoped?scopeNames[0]:serviceFilters.store})}><span>Serviços</span><b>{count(sv?.records)}</b></button><button type="button" disabled={scoped&&(!scopeReady||scopeNames.length!==1)} onClick={()=>onView('stock',{...inventoryFilters,store:scoped?scopeNames[0]:inventoryFilters.store})}><span>Estoque</span><b>{count(st?.quantity)}</b></button><div><span>Liberados</span><b>{count(sv?.released)}</b></div><div><span>Disponíveis</span><b>{count(st?.available_quantity)}</b></div></div></section>
-   </div>
-   {(s.loading||day.loading||v.loading||e.loading||(scoped&&assignment.loading))&&<div className="tf-tim-inline-loading" role="status"><RefreshCw size={14} className="tf-tim-spin"/> Atualizando indicadores</div>}
+    </article>
+    <AmountCard title={heading+' · hoje'} amount={chosen.day} caption="" detail/>
+    <AmountCard title={heading+' do mês'} amount={chosen.actual} primary
+      caption={(servicesMode&&services.feesOnly?'Comissões · ':'')+through+(servicesMode&&services.partial?' · Parcial':'')}/>
+    <AmountCard title="Tendência mês" amount={chosen.monthly} caption={monthName(month)+(servicesMode&&services.partial?" · Parcial":"")}/>
+    <AmountCard title="Tendência ano" amount={chosen.annual}
+      caption={chosen.annual.total==null?'Histórico insuficiente':annualYear}/>
+    <section className="tx-tile tx-commercial"><h4>Operação comercial <Signal size={15}/></h4><div className="tim-mini-grid"><button type="button" disabled={scoped&&(!scopeReady||scopeNames.length!==1)} onClick={()=>onView('services',{...serviceFilters,store:scoped?scopeNames[0]:serviceFilters.store})}><span>Serviços</span><b>{count(sv?.records)}</b></button><button type="button" disabled={scoped&&(!scopeReady||scopeNames.length!==1)} onClick={()=>onView('stock',{...inventoryFilters,store:scoped?scopeNames[0]:inventoryFilters.store})}><span>Estoque</span><b>{count(st?.quantity)}</b></button><div><span>Liberados</span><b>{count(sv?.released)}</b></div><div><span>Disponíveis</span><b>{count(st?.available_quantity)}</b></div></div></section>
+   </section></div>
+   {(s.loading||day.loading||(!amounts&&!!month)||v.loading||e.loading||(scoped&&assignment.loading))&&<div className="tf-tim-inline-loading" role="status"><RefreshCw size={14} className="tf-tim-spin"/> Atualizando indicadores</div>}
    {ss&&s.data&&<>
-     <ChartPanel kind="sales" rows={s.data.groups.daily||[]} title="Faturamento diário" sub={monthName(month)} wide/>
-     <div className="tf-tim-home-insights"><OperationalIndicators r={s.data}/><CategoryBars rows={s.data.groups.categories||[]}/><Mix kind="sales" rows={s.data.groups.areas||[]} title="Participação por área" share/></div>
+     <div className="tx-reports">
+       <DailySales rows={s.data.groups.daily||[]} last={cutoff} partial={partial}/>
+       <OperationalIndicators r={s.data}/>
+     </div>
    </>}
    {(ss||v.data)&&<div className="tf-tim-grid-2 tim-executive-rankings">
      {ss&&s.data&&<Ranking kind="sales" title="Ranking completo de vendas" rows={s.data.groups.stores||[]} sub={`${(s.data.groups.stores||[]).length} filiais`} limit={Infinity} scrollHeight={520}/>}
      {v.data&&<Ranking kind="services" title="Ranking completo de serviços" rows={v.data.groups.stores||[]} sub={`${(v.data.groups.stores||[]).length} filiais · ${count(sv?.records)} serviços · ${money(sv?.commission_known?sv.commission:null)} em comissões`} limit={Infinity} scrollHeight={520}/>}
    </div>}
+   {s.data&&<Ranking kind="sales" title="Ranking de produtos" rows={s.data.groups.products||[]} sub="Top 10 por faturamento" limit={10}/>}
    {v.data&&<div className="tf-tim-grid-wide"><ChartPanel kind="services" rows={v.data.groups.daily||[]} title="Ativações por dia" sub={monthName(month)}/><Mix kind="services" rows={v.data.groups.statuses||[]} title="Status de ativação" share/></div>}
    {e.data&&<Mix kind="stock" rows={e.data.groups.categories||[]} title="Composição do estoque"/>}
    <div className="tf-tim-home-comparison"><span>COMPARATIVOS</span><NovemberComparison key={refresh} year={Number((month || today).slice(0, 4))} metric="Faturamento gerencial TIM" load={loadNovember}/></div>
@@ -466,27 +544,36 @@ function Overview({meta,month,refresh,onView,filters,onFilter}:{meta:Metadata;mo
 }
 export default function TimWorkspace({user,onBack,onLogout}:{user:any;onBack:()=>void;onLogout:()=>void}){
  const [view,setView]=useState<View>(user?.role==='LOJA_TIM'?'sellers':'home'),[collapsed,setCollapsed]=useState(false),[mobile,setMobile]=useState(false),[meta,setMeta]=useState<Metadata|null>(null),[metaError,setMetaError]=useState(''),[refresh,setRefresh]=useState(0),[filters,setFilters]=useState<Filters>({...baseFilter}),[month,setMonth]=useState(''),[year,setYear]=useState(String(new Date().getFullYear())),[yearA,setYearA]=useState(String(new Date().getFullYear()-1)),[custom,setCustom]=useState(false),[from,setFrom]=useState(''),[to,setTo]=useState(''),[page,setPage]=useState(1);
- const kind:Kind=view==='services'?'services':view==='stock'?'stock':'sales';
- const go=(v:View,f?:Filters)=>{setView(v);setFilters(f?{...f}:{...baseFilter});setPage(1);setCustom(false);setMobile(false);if(meta&&v!=='stock'&&v!=='annual'){const k=v==='services'?'services':'sales';if(!meta.datasets[k].periods.some(p=>p.month===month))setMonth(meta.datasets[k].periods[0]?.month||month);}};
+ const [openMenu,setOpenMenu]=useState<'sales'|'stock'|null>(null);
+ const stockView=['stock','moves','smart','risk'].includes(view);
+ const kind:Kind=view==='services'?'services':stockView?'stock':'sales';
+ const go=(v:View,f?:Filters)=>{setView(v);setFilters(f?{...f}:{...baseFilter});setPage(1);setCustom(false);setMobile(false);if(meta&&!['stock','moves','smart','risk','annual'].includes(v)){const k=v==='services'?'services':'sales';if(!meta.datasets[k].periods.some(p=>p.month===month))setMonth(meta.datasets[k].periods[0]?.month||month);}};
  useEffect(()=>{const ac=new AbortController();setMetaError('');timGet<Metadata>('metadata',ac.signal).then(m=>{setMeta(m);const latest=m.datasets.sales.periods[0]?.month||m.datasets.services.periods[0]?.month||'';setMonth(prev=>prev||latest);if(latest){if(!meta){setYear(latest.slice(0,4));setYearA(String(Number(latest.slice(0,4))-1));}setFrom(prev=>prev||`${latest}-01`);setTo(prev=>prev||monthEnd(latest));}}).catch(e=>{if(!isAbort(e))setMetaError(errorText(e));});return()=>ac.abort();},[refresh]);
  const dateFrom=view==='annual'?`${year}-01-01`:custom?from:month?`${month}-01`:'',dateTo=view==='annual'?`${year}-12-31`:custom?to:month?monthEnd(month):'';
  const invalid=kind!=='stock'&&(!dateFrom||!dateTo||dateFrom>dateTo);
  const query=buildQuery(kind,filters,dateFrom,dateTo,page),previousQuery=buildQuery('sales',filters,`${yearA}-01-01`,`${yearA}-12-31`);
- const report=useReport(kind,query,!!meta&&view!=='home'&&view!=='annual'&&view!=='users'&&view!=='sellers'&&!invalid,refresh),previous=useReport('sales',previousQuery,false,refresh);
+ const report=useReport(kind,query,!!meta&&view!=='home'&&view!=='annual'&&view!=='users'&&view!=='sellers'&&view!=='moves'&&view!=='risk'&&view!=='ranking'&&!invalid,refresh),previous=useReport('sales',previousQuery,false,refresh);
  const title=TITLES[view];
  const onFilter=(f:Filters)=>{setFilters(f);setPage(1);};const changeMonth=(v:string)=>{setMonth(v);setPage(1);if(v){setFrom(`${v}-01`);setTo(monthEnd(v));}};
- return <div className="tf-tim-root"><aside className={`tf-tim-sidebar ${collapsed?'collapsed':''} ${mobile?'mobile-open':''}`}><div className="tf-tim-brand"><div className="tf-tim-brand-mark"><span>TIM</span><i/><i/><i/></div>{!collapsed&&<div><strong>TELE<span>FLUXO</span></strong><small>OPERAÇÃO TIM</small></div>}<button className="tf-tim-collapse" aria-label={collapsed?"Expandir menu":"Recolher menu"} onClick={()=>setCollapsed(!collapsed)}>{collapsed?<ChevronRight size={17}/>:<ChevronLeft size={17}/>}</button><button className="tf-tim-mobile-close" aria-label="Fechar menu" onClick={()=>setMobile(false)}><X size={20}/></button></div><div className="tf-tim-nav-label">CENTRAL OPERACIONAL</div><nav>{MENU.filter(m=>user?.role==='LOJA_TIM'?m.id==='sellers':m.id!=='users'||(user?.authSource==='TIM_LOCAL'&&user?.role==='GERENTE_TIM')).map(m=><button key={m.id} className={view===m.id?'active':''} aria-current={view===m.id?'page':undefined} onClick={()=>go(m.id)} title={m.name}><m.icon size={19}/>{!collapsed&&<span>{m.name}</span>}{!collapsed&&view===m.id&&<ChevronRight size={15}/>}</button>)}</nav><div className="tf-tim-side-bottom">{canReturnToMain(user)&&<button className="tf-tim-back" onClick={onBack} title="Voltar ao TeleFluxo"><ArrowLeft size={18}/>{!collapsed&&<span>Voltar ao TeleFluxo</span>}</button>}<div className="tf-tim-profile"><div className="tf-tim-avatar">{String(user?.name||'T').slice(0,1).toUpperCase()}</div>{!collapsed&&<div><strong>{String(user?.name||'Usuário')}</strong><small>{String(user?.role||'')}</small></div>}<button title="Sair" onClick={onLogout}><LogOut size={17}/></button></div></div></aside>{mobile&&<button className="tf-tim-overlay" aria-label="Fechar navegação" onClick={()=>setMobile(false)}/>}
+ return <div className="tf-tim-root"><aside className={`tf-tim-sidebar ${collapsed?'collapsed':''} ${mobile?'mobile-open':''}`}><div className="tf-tim-brand"><div className="tf-tim-brand-mark"><img src="/Logotipo_Telefluxo.png" alt="TeleFluxo"/></div>{!collapsed&&<div><strong>TELE<span>FLUXO</span></strong><small>OPERAÇÃO TIM</small></div>}<button className="tf-tim-collapse" aria-label={collapsed?"Expandir menu":"Recolher menu"} onClick={()=>setCollapsed(!collapsed)}>{collapsed?<ChevronRight size={17}/>:<ChevronLeft size={17}/>}</button><button className="tf-tim-mobile-close" aria-label="Fechar menu" onClick={()=>setMobile(false)}><X size={20}/></button></div><div className="tf-tim-nav-label">CENTRAL OPERACIONAL</div><nav>{MENU.filter(m=>!['sellers','annual','moves','smart','risk'].includes(m.id)||user?.role==='LOJA_TIM'&&m.id==='sellers').filter(m=>user?.role==='LOJA_TIM'?m.id==='sellers':m.id!=='users'||(user?.authSource==='TIM_LOCAL'&&user?.role==='GERENTE_TIM')).map(m=>{
+ const group=m.id==='sales'?'sales':m.id==='stock'?'stock':null;
+ const children: {id:View;name:string;icon:typeof Package}[]=group==='sales'?[{id:'sales',name:'Vendas mensais',icon:ShoppingBag},{id:'annual',name:'Vendas anuais',icon:CalendarDays},{id:'sellers',name:'Lojas e vendedores',icon:Building2},{id:'ranking',name:'Ranking de produtos',icon:BarChart3}]:group==='stock'?[{id:'stock',name:'Visão geral',icon:Package},{id:'moves',name:'Malote e Remanejamento',icon:Truck},{id:'smart',name:'Estoque inteligente',icon:BrainCircuit},{id:'risk',name:'Risco de Ruptura',icon:PackageX}]:[];
+ const name=group==='sales'?'Vendas':m.name;
+ return <div key={m.id}><button className={view===m.id||children.some(c=>c.id===view)?'active':''} aria-expanded={group?openMenu===group:undefined} title={name} onClick={()=>{if(group){setOpenMenu(openMenu===group?null:group);if(collapsed)setCollapsed(false);}else{setOpenMenu(null);go(m.id);}}}><m.icon size={19}/>{!collapsed&&<span>{name}</span>}{!collapsed&&group&&(openMenu===group?<ChevronDown size={15}/>:<ChevronRight size={15}/>)}</button>{group&&openMenu===group&&children.map(c=><button key={c.id} title={c.name} className={`tf-tim-stock-subnav ${view===c.id?'active':''}`} aria-current={view===c.id?'page':undefined} onClick={()=>go(c.id)}><c.icon size={19}/>{!collapsed&&<span>{c.name}</span>}</button>)}</div>;
+ })}</nav><div className="tf-tim-side-bottom">{canReturnToMain(user)&&<button className="tf-tim-back" onClick={onBack} title="Voltar ao TeleFluxo"><ArrowLeft size={18}/>{!collapsed&&<span>Voltar ao TeleFluxo</span>}</button>}<div className="tf-tim-profile"><div className="tf-tim-avatar">{String(user?.name||'T').slice(0,1).toUpperCase()}</div>{!collapsed&&<div><strong>{String(user?.name||'Usuário')}</strong><small>{String(user?.role||'')}</small></div>}<button title="Sair" onClick={onLogout}><LogOut size={17}/></button></div></div></aside>{mobile&&<button className="tf-tim-overlay" aria-label="Fechar navegação" onClick={()=>setMobile(false)}/>}
  <main className="tf-tim-main"><header className="tf-tim-top"><div><button className="tf-tim-hamburger" onClick={()=>{if(window.matchMedia('(max-width: 900px)').matches){setCollapsed(false);setMobile(true);}else setCollapsed(x=>!x);}} aria-label={collapsed?'Expandir menu':'Alternar menu'} title={collapsed?'Expandir menu':'Recolher menu'}>{collapsed?<Menu size={19}/>:<ChevronLeft size={19}/>}</button><span className="tf-tim-breadcrumb">GRUPO TELECEL <ChevronRight size={12}/> <b>TIM</b></span></div><div>{user?.authSource === 'TIM_LOCAL' && user?.role === 'GERENTE_TIM' && <PushNotificationSettings operation="TIM" />}<span className="tf-tim-sync-stamp"><i className={meta?.updated_at?'synced':''}/>{meta?.updated_at?`Vendas atualizadas em ${new Date(meta.updated_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })} (Brasília)`:'Aguardando primeira carga'}</span><button className="tf-tim-secondary" onClick={()=>setRefresh(x=>x+1)}><RefreshCw size={15}/> Atualizar</button></div></header><div className={`tf-tim-content tim-view-${view}`}><div className="tf-tim-pagehead"><div className="tf-tim-pagehead-copy"><div className="tf-tim-section-label"><BarChart3 size={15}/> TELEFLUXO <span className="tf-tim-pagehead-separator">/</span> OPERAÇÃO TIM</div><h1>{view==='home'?`Olá, ${String(user?.name||'').trim().split(/\s+/)[0]||'bem-vindo'}.`:title}</h1>{view==='home'&&<p>Painel executivo de vendas, serviços e estoque</p>}</div>{view==='home'&&meta&&<label className="tf-tim-field tf-tim-home-month"><span>Competência</span><select value={month} onChange={e=>changeMonth(e.target.value)}>{Array.from(new Set([month,...meta.datasets.sales.periods.map(p=>p.month),...meta.datasets.services.periods.map(p=>p.month)])).filter(Boolean).map(m=><option key={m} value={m}>{monthName(m)}</option>)}</select></label>}</div>
- {view==='users' && user?.authSource==='TIM_LOCAL' && user?.role==='GERENTE_TIM'?<TimUserAdmin/>:metaError?<ErrorBox text={metaError} retry={()=>setRefresh(x=>x+1)}/>:!meta?<Loading/>:!meta.updated_at?<Empty text="Nenhuma carga TIM publicada ainda."/>:view==='sellers'?<TimSellers meta={meta} refresh={refresh}/>:view==='home'?<Overview meta={meta} month={month} refresh={refresh} onView={go} filters={filters} onFilter={onFilter}/>:<>
- <FiltersBar kind={kind} meta={meta} filters={filters} onChange={onFilter} showDate={view!=='stock'} month={month} setMonth={changeMonth} custom={custom} setCustom={v=>{setCustom(v);setPage(1);}} from={from} setFrom={v=>{setFrom(v);setPage(1);}} to={to} setTo={v=>{setTo(v);setPage(1);}} annual={view==='annual'} year={year} setYear={v=>{setYear(v);setPage(1);}} yearA={yearA} setYearA={setYearA}/>
- {view!=='annual'&&!invalid&&<TimExcelButton kind={kind} query={query} enabled={Boolean(report.data?.total)}/> }
- {view==='annual'?<TimAnnualCompact year={year} previous={yearA} refresh={refresh}/>:invalid?<div className="tf-tim-notice">Selecione um período válido.</div>:report.error?<ErrorBox text={report.error} retry={()=>setRefresh(x=>x+1)}/>:<>
+ {view==='users' && user?.authSource==='TIM_LOCAL' && user?.role==='GERENTE_TIM'?<TimUserAdmin/>:metaError?<ErrorBox text={metaError} retry={()=>setRefresh(x=>x+1)}/>:!meta?<Loading/>:!meta.updated_at?<Empty text="Nenhuma carga TIM publicada ainda."/>:view==='sellers'?<TimSellers meta={meta} refresh={refresh}/>:view==='ranking'?<TimProductRanking meta={meta} month={month} refresh={refresh}/>:view==='home'?<Overview meta={meta} month={month} refresh={refresh} onView={go} filters={filters} onFilter={onFilter}/>:<>
+ {view==='moves'?<div className="tf-tim-filters"><label className="tf-tim-field"><span>Filial</span><select value={filters.store} onChange={e=>onFilter({...filters,store:e.target.value})}><option value="">Todas as filiais</option>{meta.datasets.stock.stores.map(s=><option key={s} value={s}>{storeName(s)}</option>)}</select></label><label className="tf-tim-check"><input type="checkbox" checked={filters.includeChip} onChange={e=>onFilter({...filters,includeChip:e.target.checked})}/>Considerar chip</label></div>:<FiltersBar kind={kind} meta={meta} filters={filters} onChange={onFilter} showDate={!stockView} month={month} setMonth={changeMonth} custom={custom} setCustom={v=>{setCustom(v);setPage(1);}} from={from} setFrom={v=>{setFrom(v);setPage(1);}} to={to} setTo={v=>{setTo(v);setPage(1);}} annual={view==='annual'} year={year} setYear={v=>{setYear(v);setPage(1);}} yearA={yearA} setYearA={setYearA}/>}
+ {!['annual','moves','risk','smart'].includes(view)&&!invalid&&<TimExcelButton kind={kind} query={query} enabled={Boolean(report.data?.total)}/> }
+ {stockView&&<div className="tf-tim-coverage"><span>Estoque sincronizado em: <b>{meta.stock_updated_at?new Date(meta.stock_updated_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}):'—'}</b></span></div>}
+ {view==='moves'?<TimStockSuggestions key={refresh} store={filters.store} includeChip={filters.includeChip}/>:view==='risk'?<TimStockInsights key={refresh} query={query}/>:view==='annual'?<TimAnnualCompact year={year} previous={yearA} refresh={refresh}/>:invalid?<div className="tf-tim-notice">Selecione um período válido.</div>:report.error?<ErrorBox text={report.error} retry={()=>setRefresh(x=>x+1)}/>:<>
  {report.loading?<Loading/>:null}
- <div className="tf-tim-results" style={{display:report.loading?'none':undefined}}>{report.data&&report.data.kind===kind&&<>{kind!=='stock'?<Coverage periods={report.data.periods} from={dateFrom} to={dateTo}/>:<div className="tf-tim-coverage"><span><i/> Estoque sincronizado em: <b>{meta.stock_updated_at?new Date(meta.stock_updated_at).toLocaleString('pt-BR'):'—'}</b></span></div>}<ReactReport key={view} view={view} data={report.data} previous={previous.data} month={month} custom={custom} year={year} yearA={yearA} query={query} setPage={setPage} stockStore={filters.store} onStockStore={store=>onFilter({...filters,store})} stockStores={meta.datasets.stock.stores}/></>}</div></>}
+ <div className="tf-tim-results" style={{display:report.loading?'none':undefined}}>{report.data&&report.data.kind===kind&&<>{kind!=='stock'?<Coverage periods={report.data.periods} from={dateFrom} to={dateTo}/>:null}<ReactReport key={view} view={view} data={report.data} previous={previous.data} month={month} custom={custom} year={year} yearA={yearA} query={query} setPage={setPage} stockStore={filters.store} onStockStore={store=>onFilter({...filters,store})} stockStores={meta.datasets.stock.stores}/></>}</div></>}
  </>}
  <footer className="tf-tim-footer">TeleFluxo · Operação TIM <span>Fonte: vendas · serviços · estoque</span></footer></div></main></div>;
 }
 function ReactReport({view,data,previous,month,custom,year,yearA,query,setPage,stockStore,onStockStore,stockStores}:{view:View;data:Report;previous:Report|null;month:string;custom:boolean;year:string;yearA:string;query:string;setPage:(p:number)=>void;stockStore:string;onStockStore:(s:string)=>void;stockStores:string[]}){
+ if(view==='smart')return <StockIntelligence rows={data.groups.smart||[]} query={query}/>;
  if(view!=='annual'&&view!=='stock'&&data.total===0)return <Empty/>;
  if(view==='annual')return previous?<Annual current={data} previous={previous} year={year} yearA={yearA} query={query} setPage={setPage}/>:null;
  if(view==='sales')return <MonthlySales r={data} month={month} custom={custom} query={query} setPage={setPage}/>;

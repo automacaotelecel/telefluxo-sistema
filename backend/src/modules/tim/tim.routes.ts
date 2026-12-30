@@ -293,6 +293,46 @@ export function createTimRoutes({prisma,dbPath}:Params){
       return res.json(data)
     }catch(e){console.error('[TIM] executive',errorMessage(e));return res.status(500).json({error:'Falha ao carregar seguros e vendas TIM.'})}
   });
+  router.get('/home/services',async(req,res)=>{
+    if(res.locals.storeOnly)return res.status(403).json({error:'Perfil não autorizado.'});
+    const to=q(req,'to'),today=q(req,'today');
+    if(!validDate(to)||!validDate(today))return res.status(400).json({error:'Período inválido.'});
+    const w=scopeWhere(res.locals.timScope);
+    const from=to.slice(0,4)+'-01-01';
+    const where=[w.sql,'(date BETWEEN ? AND ? OR date=?)'];
+    const args:Scalar[]=[...w.args,from,to,today];
+    const filters:string[]=[],values:Scalar[]=[];
+    for(const col of ['seller','category','status']){
+      const value=q(req,col);
+      if(value){filters.push(`${col}=?`);values.push(value);}
+    }
+    if(q(req,'liquid')==='true')filters.push("liquid_status='OK'");
+    const key=JSON.stringify(['home-services',res.locals.timUserId,where,args,filters,values]);
+    try{
+      const data=await timReadCache.load(key,async()=>{
+        const db=await connect();
+        try{
+          await db.exec('BEGIN');
+          const clause=where.join(' AND ');
+          const areaMap=await db.all(`SELECT store,area,MAX(date) AS last FROM tim_services
+            WHERE ${clause} GROUP BY store,area ORDER BY last`,...args);
+          const fees=await db.all(`SELECT store,area,substr(date,1,7) AS month,
+            MAX(date) AS last,SUM(commission) AS amount,
+            SUM(CASE WHEN date=? THEN commission END) AS today
+            FROM tim_services WHERE ${[...where,...filters].join(' AND ')}
+            GROUP BY store,area,substr(date,1,7)`,today,...args,...values);
+          const refunds=filters.length?[]:await db.all(`SELECT store,substr(date,1,7) AS month,
+            MAX(date) AS last,SUM(price+adm+rebate) AS amount,
+            SUM(CASE WHEN date=? THEN price+adm+rebate END) AS today
+            FROM tim_refunds WHERE ${clause} GROUP BY store,substr(date,1,7)`,today,...args);
+          await db.exec('COMMIT');
+          return {areaMap,fees,refunds,feesOnly:filters.length>0};
+        }finally{await db.close();}
+      });
+      return res.json(data);
+    }catch(err){return res.status(500).json({error:errorMessage(err)});}
+  });
+
   router.get('/services/summary',async(req,res)=>{
     const to=q(req,'to');
     if(!validDate(to))return res.status(400).json({error:'Data de referência inválida.'});
@@ -378,7 +418,7 @@ export function createTimRoutes({prisma,dbPath}:Params){
     try{
       const key=JSON.stringify(['stock-recommendations',res.locals.timUserId,scope.network,[...scope.stores].sort(),mode,days,store,all,includeChip]);
       const result=await timReadCache.load(key,async()=>{
-        let db:DB|undefined;try{db=await connect();return await stockSuggestions(db as any,scope,mode as 'malote'|'remanejamento',days,store,all);}finally{if(db)await db.close().catch(()=>undefined);}
+        let db:DB|undefined;try{db=await connect();return await stockSuggestions(db as any,scope,mode as 'malote'|'remanejamento',days,store,all,includeChip);}finally{if(db)await db.close().catch(()=>undefined);}
       });
       return res.json(result);
     }catch(e){console.error('[TIM] stock suggestions',errorMessage(e));return res.status(500).json({error:'Falha ao calcular sugestões de estoque TIM.'});}
@@ -456,6 +496,35 @@ export function createTimRoutes({prisma,dbPath}:Params){
       return res.json(result);
     }catch(err){console.error('[TIM] metadata',errorMessage(err));return res.status(500).json({error:'Falha ao consultar cadastros da TIM.'});}
   });
+  router.get('/products/ranking',async(req,res)=>{
+    if(res.locals.storeOnly)return res.status(403).json({error:'Perfil não autorizado.'});
+    const scope:Scope=res.locals.timScope,w=scopeWhere(scope),from=q(req,'from'),to=q(req,'to');
+    if(!validDate(from)||!validDate(to)||from>to)return res.status(400).json({error:'Período inválido.'});
+    const sw=[w.sql,'date>=?','date<=?',"order_type IN ('VENDA','DEVOLUCAO')"],sa:Scalar[]=[...w.args,from,to];
+    const ew=[w.sql,'available=1'],ea:Scalar[]=[...w.args];
+    for(const col of ['store','area','category','brand']){const v=q(req,col);if(v){sw.push(`${col}=?`);ew.push(`${col}=?`);sa.push(v);ea.push(v);}}
+    const coordinator=q(req,'coordinator');
+    if(coordinator){sw.push('coordinator=?');sa.push(coordinator);ew.push(`store IN (SELECT DISTINCT store FROM tim_sales WHERE ${w.sql} AND coordinator=? AND date>=? AND date<=?)`);ea.push(...w.args,coordinator,from,to);}
+    if(q(req,'include_chip')==='false'){sw.push(CHIP_EXCLUDE_SQL);ew.push(CHIP_EXCLUDE_SQL);}
+    const sku="NULLIF(TRIM(COALESCE(product_code,'')),'')";
+    sw.push(`${sku} IS NOT NULL`);ew.push(`${sku} IS NOT NULL`);
+    const detail=q(req,'sku');
+    if(detail){sw.push(`${sku}=?`);sa.push(detail);}
+    const key=JSON.stringify(['product-ranking',res.locals.timUserId,scope.network,[...scope.stores].sort(),sw,sa,ew,ea]);
+    try{const result=await timReadCache.load(key,async()=>{let db:DB|undefined;try{db=await connect();await db.exec('BEGIN');
+      if(detail){
+        const stores=await db.all(`SELECT store,COALESCE(SUM(quantity),0) AS sold,
+          COALESCE(SUM(revenue),0) AS revenue FROM tim_sales
+          WHERE ${sw.join(' AND ')} GROUP BY store ORDER BY sold DESC,revenue DESC,store`,...sa);
+        await db.exec('COMMIT');
+        return {stores};
+      }
+      const rows=await db.all(`WITH sales AS (SELECT ${sku} AS code,MAX(product) AS name,MAX(category) AS category,MAX(brand) AS brand,COALESCE(SUM(quantity),0) AS sold,COALESCE(SUM(revenue),0) AS revenue,COUNT(*) AS records FROM tim_sales WHERE ${sw.join(' AND ')} GROUP BY 1), stock AS (SELECT ${sku} AS code,MAX(product) AS name,MAX(category) AS category,MAX(brand) AS brand,COALESCE(SUM(quantity),0) AS stock FROM tim_stock WHERE ${ew.join(' AND ')} GROUP BY 1), codes AS (SELECT code FROM sales UNION SELECT code FROM stock) SELECT codes.code,COALESCE(NULLIF(sales.name,''),stock.name,codes.code) AS name,COALESCE(NULLIF(sales.category,''),stock.category,'') AS category,COALESCE(NULLIF(sales.brand,''),stock.brand,'') AS brand,COALESCE(sales.sold,0) AS sold,COALESCE(sales.revenue,0) AS revenue,COALESCE(sales.records,0) AS records,COALESCE(stock.stock,0) AS stock FROM codes LEFT JOIN sales USING(code) LEFT JOIN stock USING(code) ORDER BY sold DESC,codes.code`,...sa,...ea);
+      const periods=await db.all<{month:string}[]>(`SELECT DISTINCT substr(date,1,7) AS month FROM tim_sales WHERE ${w.sql} AND date>=? AND date<=?`,...w.args,from,to);
+      const stamp=await db.get("SELECT imported_at FROM tim_partitions WHERE dataset='stock' AND month='snapshot'");await db.exec('COMMIT');return {rows,periods:periods.map(p=>p.month),stockUpdatedAt:stamp?.imported_at??null};
+    }finally{if(db)await db.close().catch(()=>undefined);}});return res.json(result);}catch(err){return res.status(500).json({error:errorMessage(err)});}
+  });
+
   router.get('/report',async(req,res)=>{
     const kind=q(req,'kind') as Kind;if(!KINDS.includes(kind))return res.status(400).json({error:'Relatório inválido.'});
     const scope:Scope=res.locals.timScope,w=scopeWhere(scope),where=[w.sql],args:Scalar[]=[...w.args];
@@ -471,8 +540,9 @@ export function createTimRoutes({prisma,dbPath}:Params){
     const search=q(req,'search');if(search){const cols=kind==='sales'?['store','seller','product','model','product_code','order_id']:kind==='services'?['store','seller','plan','modality']:['store','product','model','product_code','deposit'];where.push(`(${cols.map(c=>`instr(upper(COALESCE(${c},'')),upper(?))>0`).join(' OR ')})`);args.push(...cols.map(()=>search));}
     const clause=where.join(' AND '), t=table(kind), metric=METRICS[kind]+(kind==='services'?', SUM(plan_value) AS plan_value, COUNT(plan_value) AS plan_known':''), primary=PRIMARY[kind];
     try{
+      const homeAreas=kind==='sales'&&q(req,'homeAreas')==='1';
       const cacheable=!q(req,'revision')&&q(req,'detailsOnly')!=='true';
-      const cacheKey=cacheable?JSON.stringify(['report',q(req,'salesOnly'),res.locals.timUserId,scope.network,[...scope.stores].sort(),kind,clause,args,q(req,'page'),q(req,'size'),q(req,'summaryOnly'),q(req,'smart_all')]):null;
+      const cacheKey=cacheable?JSON.stringify(['report',homeAreas,q(req,'regional')==='true',q(req,'salesOnly'),res.locals.timUserId,scope.network,[...scope.stores].sort(),kind,clause,args,q(req,'page'),q(req,'size'),q(req,'summaryOnly'),q(req,'smart_all')]):null;
       const result=await timReadCache.load(cacheKey,async()=>{
       let db:DB|undefined;
       try{
@@ -482,13 +552,18 @@ export function createTimRoutes({prisma,dbPath}:Params){
       const summary=await db.get<Record<string,number|null>>(`SELECT ${metric} FROM ${t} WHERE ${clause}`,...args);
       const group=async(col:string,limit=100)=>db!.all(`SELECT ${col} AS name, ${metric} FROM ${t} WHERE ${clause} GROUP BY ${col} ORDER BY ${primary} DESC, name LIMIT ${limit}`,...args);
       const groups:Record<string,unknown>={};
-      if(q(req,'detailsOnly')!=='true'&&q(req,'summaryOnly')!=='true'){
+      if(homeAreas)groups.areas=await group('area');
+      else if(q(req,'detailsOnly')!=='true'&&q(req,'summaryOnly')!=='true'){
         groups.stores=kind==='stock' ? await db.all(`SELECT store AS name, CASE WHEN COUNT(DISTINCT COALESCE(NULLIF(area,''),'SEM AREA'))=1 THEN MIN(COALESCE(NULLIF(area,''),'SEM AREA')) ELSE 'AREAS DIVERSAS' END AS area, ${metric} FROM ${t} WHERE ${clause} GROUP BY store ORDER BY ${primary} DESC,name LIMIT 500`,...args) : await group('store',500);groups.categories=await group('category',500);groups.areas=await group('area',100);
         if(kind!=='stock'){
           groups.sellers=await db.all(`SELECT seller AS name,store,${metric} FROM ${t} WHERE ${clause} GROUP BY seller,store ORDER BY ${primary} DESC,name`,...args);
           groups.daily=await db.all(`SELECT date AS name,${metric} FROM ${t} WHERE ${clause} GROUP BY date ORDER BY date`,...args);
           groups.monthly=await db.all(`SELECT substr(date,1,7) AS name,${metric} FROM ${t} WHERE ${clause} GROUP BY name ORDER BY name`,...args);
           groups.matrix=await db.all(`SELECT store AS name,substr(date,1,7) AS month,${metric} FROM ${t} WHERE ${clause} GROUP BY store,month ORDER BY store,month`,...args);
+        }
+        if(kind==='sales' && q(req,'regional')==='true' && from && from.slice(0,7)===to.slice(0,7)){
+          groups.branchDays=await db.all(`SELECT store AS name,area,date AS day,${metric}
+            FROM tim_sales WHERE ${clause} GROUP BY store,area,date ORDER BY date,store`,...args);
         }
         if(kind==='sales'){groups.products=await group("COALESCE(NULLIF(model,''),product)",150);groups.modalities=await group('modality',150);groups.coordinators=await group('coordinator',100);}
         if(kind==='services'){groups.plans=await group('plan',200);groups.statuses=await group('status',100);groups.modalities=await group('modality',200);}
@@ -504,7 +579,7 @@ export function createTimRoutes({prisma,dbPath}:Params){
       const size=Math.min(200,Math.max(10,Number.parseInt(q(req,'size')||'50',10)||50));
       const total=Number(summary?.records||0),page=Math.min(Math.max(1,Math.ceil(total/size)),Math.max(1,Number.parseInt(q(req,'page')||'1',10)||1));
       const cols=fields(kind).filter(s=>!['source_row'].includes(s));
-      const rows=q(req,'summaryOnly')==='true'?[]:await db.all(`SELECT ${cols.join(',')} FROM ${t} WHERE ${clause} ORDER BY ${kind==='stock'?'store,product_code,id':'date DESC,id DESC'} LIMIT ? OFFSET ?`,...args,size,(page-1)*size);
+      const rows=homeAreas||q(req,'summaryOnly')==='true'?[]:await db.all(`SELECT ${cols.join(',')} FROM ${t} WHERE ${clause} ORDER BY ${kind==='stock'?'store,product_code,id':'date DESC,id DESC'} LIMIT ? OFFSET ?`,...args,size,(page-1)*size);
       // Actual scoped coverage, independent of category/filial filters; absent month is not zero.
       const periods=kind==='stock'?[]:await db.all(`SELECT substr(date,1,7) AS month,MIN(date) AS first,MAX(date) AS last,COUNT(*) AS records FROM ${t} WHERE ${w.sql} GROUP BY month ORDER BY month`,...w.args);
       let burstStatus:'loaded'|'partial'|'missing'|'unsupported'|undefined;

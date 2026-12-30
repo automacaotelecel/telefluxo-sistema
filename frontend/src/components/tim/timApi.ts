@@ -1,5 +1,5 @@
 export type Kind = 'sales' | 'services' | 'stock';
-export type View = 'sellers' | 'home' | 'sales' | 'annual' | 'services' | 'stock' | 'users';
+export type View = 'ranking' | 'sellers' | 'home' | 'sales' | 'annual' | 'services' | 'stock' | 'moves' | 'smart' | 'risk' | 'users';
 export type Metric = Record<string, number | null>;
 export type Group = { name: string; store?: string; month?: string; code?: string; [key:string]: string|number|null|undefined };
 export type Period = { month: string; first: string; last: string; records: number };

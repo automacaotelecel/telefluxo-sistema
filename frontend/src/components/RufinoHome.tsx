@@ -23,6 +23,8 @@ import {
 import { money, dateBR, storeName, monthEnd } from './tim/timApi';
 import { invalidateExecutive } from './executiveCache';
 import './RufinoHome.css';
+import { BaseBotoes, BlocoCrescimento, PainelPeriodo, useComparativo } from './RufinoComparativos';
+import { compararServicos, type Intervalo } from './rufinoCompare';
 export type Dashboard = Awaited<ReturnType<typeof loadOperations>>;
 const last = (rows: { last: string }[]) => rows.reduce((a, b) => (a > b.last ? a : b.last), '');
 export function breakdown(rows: Service[], refunds: Refund[], store?: string) {
@@ -80,7 +82,7 @@ function amounts(sales: Amount, fees: Amount) {
 }
 // Histórico consolidado da Ivone: SERVIÇOS TIM + SEGURO!Z6:Z15 (jan–out/2026).
 // AB49 - AB48, com E4=361, é a referência auditada de 27/12/2026.
-const ivone2026 = { closed: 7344494.169890059, canvassNovember: 257223.86,
+const ivone2026 = { closed: 7344494.17, canvassNovember: 257223.86,
   accumulated: 7959824.492794666, cut: '2026-12-27' };
 // Realizado da rede na Home. O consolidado Z20 cobre somente jan–out/2026.
 // Usa o bloco fechado inteiro quando a sincronização desse intervalo é incompleta.
@@ -89,10 +91,7 @@ function homeServices(d: Dashboard, mode: Mode) {
   const base = servicesFor(d, mode);
   if (mode === 'month' || d.to < '2026-10-31' || !d.to.startsWith('2026-')) return base;
   const closedEnd = '2026-10';
-  const covered = [base.fees, base.ref].every(rows =>
-    new Set(rows.filter(r => r.month <= closedEnd).map(r => r.month)).size === 10
-  );
-  if (covered) return base;
+  // O fechamento oficial substitui o intervalo, mesmo quando há linhas sincronizadas.
   const fees = base.fees.filter(r => r.month > closedEnd);
   const refunds = base.ref.filter(r => r.month > closedEnd);
   const recent = breakdown(fees, refunds);
@@ -251,6 +250,11 @@ export default function RufinoHome({
   mode,
   today,
   filters,
+  userId,
+  revision,
+  intervalo,
+  liquido,
+  setLiquido,
   go,
   error,
 }: {
@@ -262,9 +266,15 @@ export default function RufinoHome({
   mode: Mode;
   today: string;
   filters: ReactNode;
+  userId: string;
+  revision: number;
+  intervalo: Intervalo | null;
+  liquido: boolean;
+  setLiquido: (b: boolean) => void;
   go: (b: Brand, s?: boolean) => void;
   error: boolean;
 }) {
+  const comparativo = useComparativo(userId, today, data, liquido, revision);
   const trend = data?.to === today ? projections(data) : null;
   const ops = data?.ops ?? [],
     measured = ops.map((o) => figures(o, mode, data!.to, today));
@@ -308,6 +318,9 @@ export default function RufinoHome({
       )}
       <div className="rh-heading">
         <h2>Operações</h2>
+        <div className={intervalo ? 'rc-desktop' : 'rc-geral'}>
+          <BaseBotoes liquido={liquido} mudar={setLiquido} />
+        </div>
         <div className="eo-controls">{filters}</div>
         <button className="rh-short" onClick={() => go('TIM', true)}>
           <Zap size={16} />
@@ -315,7 +328,11 @@ export default function RufinoHome({
           <ArrowUpRight size={16} />
         </button>
       </div>
-      {!data || !tim ? (
+      {comparativo.pronto && !comparativo.ref.base && (liquido || data?.to.startsWith('2026')) &&
+        <p role="alert">Histórico de lojas indisponível. Toque em Atualizar.</p>}
+      {intervalo ? (
+        <PainelPeriodo user={userId} p={intervalo} revision={revision} refs={comparativo.ref} liquido={liquido} mudar={setLiquido}/>
+      ) : !data || !tim ? (
         <p role="status">{error ? 'Tente atualizar o período.' : 'Carregando operações…'}</p>
       ) : (
         <>
@@ -360,6 +377,12 @@ export default function RufinoHome({
                   <div className="rh-lines rh-initial">
                     <Totals values={amounts(f.revenue, sv)} />
                   </div>
+                  {comparativo.cards[index] && (
+                    <BlocoCrescimento item={comparativo.cards[index]} liquido={liquido} pronto={comparativo.pronto}
+                      extras={([true, false] as const).map(mensal => compararServicos(comparativo.cards[index], comparativo.ref, liquido, mensal,
+                        liquido || index === 2 ? null : trend ? (mensal ? trend.month[index] : trend.year[index]).services :
+                        index === 0 ? figures(o, mensal ? 'month' : 'year', data.to, today).premium : homeServices(data, mensal ? 'month' : 'year').value))} />
+                  )}
                   {trend ? (
                     <>
                       <Trend title="Tendência do mês" values={trend.month[index]} />

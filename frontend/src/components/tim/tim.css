@@ -722,3 +722,14 @@
 @media(prefers-reduced-motion:reduce){
   .tf-tim-sidebar nav button,.tf-tim-home-shortcuts button,.tf-tim-advanced-filters>summary svg:last-child{transition:none}
 }
+
+/* Navegação e posição de estoque TIM */
+.tf-tim-brand-mark img{width:100%;height:100%;object-fit:contain;border-radius:inherit}
+.tf-tim-sidebar nav button.tf-tim-stock-subnav{padding-left:27px;font-size:11px;min-height:37px}
+@media(min-width:901px){.tf-tim-sidebar.collapsed{width:76px;flex-basis:76px;visibility:visible;pointer-events:auto}.tf-tim-sidebar.collapsed>*{min-width:0}.tf-tim-sidebar.collapsed .tf-tim-brand{justify-content:center;padding:12px 0}.tf-tim-sidebar.collapsed nav button,.tf-tim-sidebar.collapsed nav button.tf-tim-stock-subnav{justify-content:center;padding:10px 0}.tf-tim-sidebar.collapsed .tf-tim-side-bottom{padding:10px 5px}}
+.tf-tim-stock-kpis{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}
+.tf-tim-stock-kpis .tf-tim-stock-financial{grid-column:auto}
+.tim-view-stock .tf-tim-tabs{align-self:stretch;background:white;border:1px solid #e1e7f0;padding:6px;gap:5px}
+.tim-view-stock .tf-tim-tabs button{flex:1;padding:12px 8px}
+.tim-view-stock .tf-tim-tabs button.active{background:#e9f0ff;color:#002198;box-shadow:none}
+@media(max-width:700px){.tf-tim-stock-kpis{grid-template-columns:1fr}.tf-tim-stock-kpis .tf-tim-stock-financial{grid-column:1/-1}}
